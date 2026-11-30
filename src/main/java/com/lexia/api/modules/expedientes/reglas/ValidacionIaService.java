@@ -119,7 +119,8 @@ public class ValidacionIaService {
                 String detail = row.getDetail() == null ? "" : row.getDetail().trim();
                 obs.add(new Observacion(null, null, OBS_PREFIX.matcher(detail).replaceFirst("")));
               }
-              return aCotejo(new Dictamen(study.getStatus(), study.getSummary(), obs));
+              return aCotejo(
+                  new Dictamen(study.getStatus(), study.getSummary(), obs, study.getValidaciones()));
             })
         .orElse(null);
   }

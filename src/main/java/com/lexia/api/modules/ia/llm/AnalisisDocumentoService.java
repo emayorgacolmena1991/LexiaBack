@@ -187,7 +187,10 @@ public interface AnalisisDocumentoService {
               payload.documentosExtraidos(),
               payload.datosExtraidos(),
               new ProcesarExpedienteCompletoPayload.Dictamen(
-                  normalizado, payload.dictamen().resumen(), payload.dictamen().observaciones()));
+                  normalizado,
+                  payload.dictamen().resumen(),
+                  payload.dictamen().observaciones(),
+                  payload.dictamen().validaciones()));
       return new ExtraccionExpedienteCompleto(listo, "OK", null);
     }
 

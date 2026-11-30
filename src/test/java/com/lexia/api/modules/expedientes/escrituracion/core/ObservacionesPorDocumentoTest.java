@@ -36,6 +36,8 @@ import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Dictamen;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Observacion;
 import com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore;
 import com.lexia.api.modules.ia.ocr.OcrSessionCacheService;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService.RequisitoAplicable;
 import com.lexia.api.modules.identity.AuthorizationService;
 import java.util.ArrayList;
 import java.util.List;
@@ -365,6 +367,10 @@ class ObservacionesPorDocumentoTest {
     assertThat(filas).singleElement().satisfies(f -> assertEquals(List.of(avaluo.getId()), f.getDocumentosRelacionados()));
   }
 
+  private static RequisitoAplicable requisito(String tipo, String descripcion) {
+    return new RequisitoAplicable(tipo, descripcion, true, false, false, null, null, "ALL", 0, 0);
+  }
+
   /** Arma IaAnalysisService con el caso y analiza con el dictamen dado; devuelve el estudio y el texto enviado. */
   private TitleStudy analizarCon(Dictamen dictamen, StringBuilder enviado) {
     AuthContext.set(new AuthPrincipal(UUID.randomUUID(), UUID.randomUUID(), TENANT, UUID.randomUUID()));
@@ -378,12 +384,20 @@ class ObservacionesPorDocumentoTest {
     TitleStudy study = TitleStudy.create(TENANT, ficha.getId());
     when(studies.findFirstByWritingFileIdAndTenantIdOrderByCreatedAtDesc(ficha.getId(), TENANT))
         .thenReturn(Optional.of(study));
-    when(carga.tiposPermitidos(CASO.toString()))
+    when(carga.requisitosAplicables(CASO.toString()))
         .thenReturn(
-            List.of(
-                new TipoPermitidoDTO("CEDULA", "Cédula"),
-                new TipoPermitidoDTO("AVALUO", "Avalúo"),
-                new TipoPermitidoDTO("PODER", "Poder especial")));
+            new RequisitosService.Resolucion(
+                "VIV_HIPOTECADA_BIESS",
+                "ALL",
+                false,
+                List.of(),
+                List.of(
+                    requisito("CEDULA", "Cédula"),
+                    requisito("AVALUO", "Avalúo"),
+                    requisito("PODER", "Poder especial"),
+                    requisito("ESCRITURA_ANTECEDENTE", "Escritura antecedente"),
+                    requisito("MINUTA_COMPRAVENTA_TERCERO", "Minuta compraventa de tercero")),
+                List.of()));
     DocumentoTextoOcr fila = new DocumentoTextoOcr();
     fila.setIdExpediente(CASO.toString());
     fila.setIdDocumento(cedula.getId().toString());
@@ -392,7 +406,7 @@ class ObservacionesPorDocumentoTest {
     DocumentoTextoOcrRepository ocr = mock(DocumentoTextoOcrRepository.class);
     when(ocr.findByIdExpedienteOrderByCreatedAtAsc(CASO.toString())).thenReturn(List.of(fila));
     ExpedienteCompletoLlmService llm = mock(ExpedienteCompletoLlmService.class);
-    when(llm.ejecutar(anyString(), anyString(), anyString()))
+    when(llm.ejecutar(any(), any(), any(), any()))
         .thenAnswer(
             llamada -> {
               enviado.append(llamada.<String>getArgument(0));
@@ -466,5 +480,78 @@ class ObservacionesPorDocumentoTest {
         new StringBuilder());
 
     assertThat(filas).singleElement().satisfies(f -> assertEquals("PODER", f.getTipoDocumentoFaltante()));
+  }
+
+  @Test
+  void faltanteDeMinutaOMutuoDelTramiteSeDescarta() {
+    analizarCon(
+        new Dictamen(
+            "WITH_OBSERVATIONS",
+            "Falta la compraventa",
+            List.of(
+                new Observacion("FALTA_MINUTA_H", "HIGH", "Falta la minuta de hipoteca del trámite", null, List.of(), "MINUTA_HIPOTECA"),
+                new Observacion("FALTA_MUTUO", "HIGH", "Falta el mutuo", null, List.of(), "CONTRATO_MUTUO"))),
+        new StringBuilder());
+
+    assertThat(filas).isEmpty();
+  }
+
+  @Test
+  void faltanteEscrituraAntecedenteLlegaConSuTipo() {
+    analizarCon(
+        new Dictamen(
+            "WITH_OBSERVATIONS",
+            "Falta la antecedente",
+            List.of(new Observacion("FALTA_ANTECEDENTE", "HIGH", "Falta la escritura antecedente", null, List.of(), "ESCRITURA_ANTECEDENTE"))),
+        new StringBuilder());
+
+    assertThat(filas).singleElement().satisfies(f -> assertEquals("ESCRITURA_ANTECEDENTE", f.getTipoDocumentoFaltante()));
+  }
+
+  @Test
+  void minutaCompraventaDeTerceroFaltanteSeConserva() {
+    analizarCon(
+        new Dictamen(
+            "WITH_OBSERVATIONS",
+            "Falta la minuta de tercero",
+            List.of(new Observacion("FALTA_MINUTA_T", "HIGH", "Falta la minuta de compraventa de la compañía", null, List.of(), "MINUTA_COMPRAVENTA_TERCERO"))),
+        new StringBuilder());
+
+    assertThat(filas).singleElement().satisfies(f -> assertEquals("MINUTA_COMPRAVENTA_TERCERO", f.getTipoDocumentoFaltante()));
+  }
+
+  @Test
+  void minutaCompraventaGeneradaFaltanteSeDescarta() {
+    analizarCon(
+        new Dictamen(
+            "WITH_OBSERVATIONS",
+            "Falta la minuta generada",
+            List.of(new Observacion("FALTA_MINUTA_C", "HIGH", "Falta la minuta de compraventa", null, List.of(), "MINUTA_COMPRAVENTA"))),
+        new StringBuilder());
+
+    assertThat(filas).isEmpty();
+  }
+
+  @Test
+  void documentoDelTramiteSeDescartaSinGuardarlo() {
+    analizarCon(
+        new Dictamen(
+            "WITH_OBSERVATIONS",
+            "Falta la escritura del trámite",
+            List.of(new Observacion("FALTA_TRAMITE", "HIGH", "Falta la escritura del trámite", null, List.of(), "DOCUMENTO_DEL_TRAMITE"))),
+        new StringBuilder());
+
+    assertThat(filas).isEmpty();
+  }
+
+  @Test
+  void esDelTramiteSoloMiraElTipoNoElTexto() {
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "Escritura de compraventa", null, List.of(), null))).isFalse();
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "m", null, List.of(), "MINUTA_HIPOTECA"))).isTrue();
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "m", null, List.of(), "CONTRATO_MUTUO"))).isTrue();
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "m", null, List.of(), "DOCUMENTO_DEL_TRAMITE"))).isTrue();
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "m", null, List.of(), "MINUTA_COMPRAVENTA_TERCERO"))).isFalse();
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "m", null, List.of(), "MINUTA_COMPRAVENTA"))).isTrue();
+    assertThat(IaAnalysisService.esDelTramite(new Observacion("X", "HIGH", "m", null, List.of(), "ESCRITURA_ANTECEDENTE"))).isFalse();
   }
 }

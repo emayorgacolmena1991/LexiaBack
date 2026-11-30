@@ -11,6 +11,10 @@ import org.springframework.util.StringUtils;
  * runtime (TICKET-DEV-705).
  */
 @ConfigurationProperties(prefix = "lexia")
+/**
+ * DEUDA TÉCNICA: las tablas {@code app.prompt_catalog} (V42) y {@code app.escrituracion_prompt_catalog}
+ * (V73/V74/V76) no tienen lector activo en Java. Se conservan sin borrar; retirar en una migración futura.
+ */
 public class PromptRegistryService {
 
   /** Populated from application.yml {@code lexia.prompts}. */

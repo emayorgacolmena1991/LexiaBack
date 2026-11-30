@@ -370,6 +370,26 @@ public class IaAnalysisService {
         ExtractedData.create(tenantId, caseId, grupo + "." + campo, valor.trim(), grupo));
   }
 
+  /**
+   * Faltantes que la IA no debe persistir: código reservado {@code DOCUMENTO_DEL_TRAMITE} y minutas/mutuo
+   * que elabora el estudio. La minuta de tercero sí la sube el abogado: se conserva. Solo por tipo.
+   */
+  static boolean esDelTramite(Observacion item) {
+    if (!StringUtils.hasText(item.tipoDocumentoFaltante())) {
+      return false;
+    }
+    String tipo = item.tipoDocumentoFaltante().trim().toUpperCase(Locale.ROOT);
+    // La minuta de tercero la aporta la compañía: su falta sí es observación válida.
+    if (tipo.equals("MINUTA_COMPRAVENTA_TERCERO")) {
+      return false;
+    }
+    return tipo.equals("DOCUMENTO_DEL_TRAMITE")
+        || tipo.equals("MINUTA")
+        || tipo.equals("MINUTA_COMPRAVENTA")
+        || tipo.startsWith("MINUTA_")
+        || tipo.equals("CONTRATO_MUTUO");
+  }
+
   private void persistStudy(UUID tenantId, WritingFile writingFile, Dictamen dictamen) {
     TitleStudy study =
         titleStudies
@@ -388,6 +408,10 @@ public class IaAnalysisService {
     if (dictamen != null && dictamen.observaciones() != null) {
       for (Observacion item : dictamen.observaciones()) {
         if (item == null || !StringUtils.hasText(item.mensaje())) {
+          continue;
+        }
+        if (esDelTramite(item)) {
+          LOG.info("analisis-ia: faltante descartado por ser del trámite codigo={}", item.codigo());
           continue;
         }
         entradas.add(

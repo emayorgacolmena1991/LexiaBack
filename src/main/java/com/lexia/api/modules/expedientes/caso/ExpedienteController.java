@@ -300,8 +300,9 @@ public class ExpedienteController {
     if (stageTransitionService == null || workspaceService == null) {
       return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
     }
-    stageTransitionService.advance(id, request == null ? new StageAdvanceRequest(null, null) : request);
-    return ResponseEntity.ok(workspaceService.getWorkspace(id));
+    UUID oficial = promocion.asegurarExpediente(id);
+    stageTransitionService.advance(oficial, request == null ? new StageAdvanceRequest(null, null) : request);
+    return ResponseEntity.ok(workspaceService.getWorkspace(oficial));
   }
 
   @PostMapping("/{id}/stages/revert")

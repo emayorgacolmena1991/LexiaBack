@@ -3,6 +3,7 @@ package com.lexia.api.modules.expedientes.minutas;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService;
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ExtraccionCapturaBiess;
@@ -45,23 +46,29 @@ public class CapturaBiessService {
   private final AzureOcrService ocr;
   private final AnalisisDocumentoService analisis;
   private final DatosBiessStore datosBiess;
+  private final BorradorPromocionService promocion;
 
   public CapturaBiessService(
       AuthorizationService authorization,
       LegalCaseRepository legalCases,
       AzureOcrService ocr,
       AnalisisDocumentoService analisis,
-      DatosBiessStore datosBiess) {
+      DatosBiessStore datosBiess,
+      BorradorPromocionService promocion) {
     this.authorization = authorization;
     this.legalCases = legalCases;
     this.ocr = ocr;
     this.analisis = analisis;
     this.datosBiess = datosBiess;
+    this.promocion = promocion;
   }
 
   public DatosBiessMinuta extraer(UUID caseId, MultipartFile file) {
     authorization.requirePermission("expedientes:caso:escribir");
     UUID tenantId = AuthContext.require().tenantId();
+    caseId =
+        promocion.expedienteOficial(caseId)
+            .orElseThrow(() -> ApiException.notFound("El expediente aún no fue creado; continúe al paso 3."));
     legalCases
         .findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
         .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));

@@ -74,11 +74,15 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
   private static final int MAX_INTENTOS_POR_MODELO = 4;
   private static final long BACKOFF_BASE_MS = 1500L;
 
-  private static final String EXPEDIENTE_SYSTEM_PROMPT_FALLBACK =
+  static final String EXPEDIENTE_SYSTEM_PROMPT_FALLBACK =
       """
       Eres un sistema experto en validación y cotejo notarial.
       Recibirás el texto OCR del expediente; cada archivo en su propio <documento id> dentro de
       <expediente_ocr>.
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       TAREAS EN ESTA ÚNICA LLAMADA:
       1. EXTRAER datosClave de cada documento (para el cotejo entre documentos).
@@ -1314,7 +1318,8 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
     faltante.putArray("type").add("string").add("null");
     faltante.put(
         "description",
-        "Solo si documentoId es null: código de <tipos_documento> del documento que falta.");
+        "Solo si documentoId es null: código de <tipos_documento> del documento que falta, o"
+            + " DOCUMENTO_DEL_TRAMITE (código reservado; se descarta).");
     item.putArray("required")
         .add("codigo")
         .add("severidad")

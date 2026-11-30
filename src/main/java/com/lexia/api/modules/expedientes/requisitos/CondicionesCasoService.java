@@ -19,7 +19,9 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -225,11 +227,21 @@ public class CondicionesCasoService {
     if (tenantId == null || borradorId == null || caseId == null || borradorId.equals(caseId)) {
       return;
     }
-    List<ExpedienteCondicion> filas = repo.findByTenantIdAndExpedienteId(tenantId, borradorId);
-    for (ExpedienteCondicion fila : filas) {
-      fila.moverA(caseId);
+    // UNIQUE (tenant_id, expediente_id, condicion): una condición ya en el oficial no se duplica.
+    Set<String> enOficial =
+        repo.findByTenantIdAndExpedienteId(tenantId, caseId).stream()
+            .map(ExpedienteCondicion::getCondicion)
+            .collect(Collectors.toSet());
+    List<ExpedienteCondicion> aMover = new ArrayList<>();
+    for (ExpedienteCondicion fila : repo.findByTenantIdAndExpedienteId(tenantId, borradorId)) {
+      if (enOficial.contains(fila.getCondicion())) {
+        repo.delete(fila);
+      } else {
+        fila.moverA(caseId);
+        aMover.add(fila);
+      }
     }
-    repo.saveAll(filas);
+    repo.saveAll(aMover);
   }
 
   private CondicionesCasoDTO armar(ContextoExpediente ctx, List<ExpedienteCondicion> filas) {

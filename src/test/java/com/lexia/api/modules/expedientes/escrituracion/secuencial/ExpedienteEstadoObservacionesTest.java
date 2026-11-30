@@ -94,7 +94,8 @@ class ExpedienteEstadoObservacionesTest {
             mock(CaseStageRepository.class),
             mock(ProcessStageDefRepository.class),
             new ObservacionesPorDocumento(documents, versions, studies, observaciones, mock(CargaDocumentoService.class)),
-            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class));
+            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
+            promocionQueResuelve());
 
     EstadoEscrituracion estado = service.estadoFlujo(CASO);
 
@@ -139,12 +140,21 @@ class ExpedienteEstadoObservacionesTest {
             new ObservacionesPorDocumento(
                 mock(LegalDocumentRepository.class), mock(DocumentVersionRepository.class), studies, observaciones,
                 mock(CargaDocumentoService.class)),
-            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class));
+            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
+            promocionQueResuelve());
 
     EstadoEscrituracion estado = service.estadoFlujo(CASO);
 
     assertThat(estado.observacionesAbiertas()).isEmpty();
     assertThat(estado.porDocumento()).isEmpty();
     assertThat(estado.generales()).isEmpty();
+  }
+
+  /** Promoción mock: los ids que llegan ya son oficiales (sin borrador). */
+  private static com.lexia.api.modules.expedientes.caso.BorradorPromocionService promocionQueResuelve() {
+    var promocion = mock(com.lexia.api.modules.expedientes.caso.BorradorPromocionService.class);
+    org.mockito.Mockito.lenient().when(promocion.expedienteOficial(any()))
+        .thenAnswer(inv -> java.util.Optional.of(inv.getArgument(0)));
+    return promocion;
   }
 }

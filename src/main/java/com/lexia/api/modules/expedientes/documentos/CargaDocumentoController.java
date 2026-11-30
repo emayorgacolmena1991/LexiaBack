@@ -202,7 +202,7 @@ public class CargaDocumentoController {
     return cargaDocumentoService.listarOcrResultados(idExpediente);
   }
 
-  @GetMapping("/{idExpediente}/validaciones")
+  @GetMapping("/{idExpediente}/documentos/validaciones")
   public ValidacionesExpedienteDTO validaciones(@PathVariable String idExpediente) {
     requirePermission(PERMISO_LECTURA);
     return validacionesService.validaciones(idExpediente);

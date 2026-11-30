@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.expedientes.documentos.ExtractedData;
 import com.lexia.api.modules.expedientes.documentos.ExtractedDataRepository;
@@ -45,18 +46,21 @@ public class PrecioFormaPagoService {
   private final ExtractedDataRepository extractedData;
   private final DatosBiessStore datosBiess;
   private final ObjectMapper mapper;
+  private final BorradorPromocionService promocion;
 
   public PrecioFormaPagoService(
       AuthorizationService authorization,
       LegalCaseRepository legalCases,
       ExtractedDataRepository extractedData,
       DatosBiessStore datosBiess,
-      ObjectMapper mapper) {
+      ObjectMapper mapper,
+      BorradorPromocionService promocion) {
     this.authorization = authorization;
     this.legalCases = legalCases;
     this.extractedData = extractedData;
     this.datosBiess = datosBiess;
     this.mapper = mapper;
+    this.promocion = promocion;
   }
 
   public record PagoEntrada(String forma, String valor, String fecha, String descripcion) {}
@@ -76,7 +80,7 @@ public class PrecioFormaPagoService {
   public PrecioVista obtener(UUID caseId) {
     authorization.requirePermission("expedientes:caso:leer");
     UUID tenantId = AuthContext.require().tenantId();
-    exigirCaso(caseId, tenantId);
+    caseId = exigirCaso(caseId, tenantId);
     return vista(tenantId, caseId);
   }
 
@@ -84,7 +88,7 @@ public class PrecioFormaPagoService {
   public PrecioVista guardar(UUID caseId, PrecioEntrada entrada) {
     authorization.requirePermission("expedientes:caso:escribir");
     UUID tenantId = AuthContext.require().tenantId();
-    exigirCaso(caseId, tenantId);
+    caseId = exigirCaso(caseId, tenantId);
     List<Pago> pagos = new ArrayList<>();
     if (entrada != null && entrada.pagos() != null) {
       for (PagoEntrada pago : entrada.pagos()) {
@@ -242,10 +246,14 @@ public class PrecioFormaPagoService {
     return NumeroALetras.parsearMonto(biess.monto()).orElse(null);
   }
 
-  private void exigirCaso(UUID caseId, UUID tenantId) {
+  private UUID exigirCaso(UUID caseId, UUID tenantId) {
+    UUID oficial =
+        promocion.expedienteOficial(caseId)
+            .orElseThrow(() -> ApiException.notFound("El expediente aún no fue creado; continúe al paso 3."));
     legalCases
-        .findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
+        .findByIdAndTenantIdAndDeletedAtIsNull(oficial, tenantId)
         .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));
+    return oficial;
   }
 
   private void save(UUID tenantId, UUID caseId, String label, String valor) {

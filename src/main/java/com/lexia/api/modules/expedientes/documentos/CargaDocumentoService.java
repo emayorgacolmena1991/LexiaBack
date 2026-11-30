@@ -250,7 +250,7 @@ public class CargaDocumentoService {
       UUID tenantId, UUID expedienteId, String productCode, String canton, boolean persistido) {}
 
   public ContextoExpediente contexto(String idExpediente) {
-    CaseDocumentoStore.CaseFileContext official = caseDocs.context(idExpediente);
+    CaseDocumentoStore.CaseFileContext official = caseDocs.context(oficialDeBorrador(idExpediente));
     if (official != null) {
       return new ContextoExpediente(
           official.tenantId(), official.caseId(), official.productCode(), official.canton(), true);
@@ -262,6 +262,20 @@ public class CargaDocumentoService {
       throw ApiException.notFound("Expediente no encontrado.");
     }
     return new ContextoExpediente(tenant, id, draft.productCode(), draft.canton(), false);
+  }
+
+  /** Borrador ya promovido → id de su legal_case; cualquier otro id pasa tal cual. */
+  private String oficialDeBorrador(String idExpediente) {
+    UUID id = parseUuid(idExpediente);
+    AuthPrincipal auth = AuthContext.get();
+    if (id == null || auth == null || auth.tenantId() == null) {
+      return idExpediente;
+    }
+    return borradores
+        .find(id, auth.tenantId())
+        .map(ExpedienteBorrador::getPromotedCaseId)
+        .map(UUID::toString)
+        .orElse(idExpediente);
   }
 
   private static UUID uuidONull(String id) {

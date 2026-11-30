@@ -2,6 +2,7 @@ package com.lexia.api.modules.expedientes.escrituracion.secuencial;
 
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
 import com.lexia.api.modules.expedientes.caso.LegalCase;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.EscrituracionDtos.ObservacionCotejoItem;
@@ -37,6 +38,7 @@ public class RegularizacionEscrituracionService {
   private final TitleStudyRepository titleStudies;
   private final TitleObservationRepository titleObservations;
   private final ObservacionesPorDocumento porDocumento;
+  private final BorradorPromocionService promocion;
 
   public RegularizacionEscrituracionService(
       AuthorizationService authorization,
@@ -44,13 +46,15 @@ public class RegularizacionEscrituracionService {
       WritingFileRepository writingFiles,
       TitleStudyRepository titleStudies,
       TitleObservationRepository titleObservations,
-      ObservacionesPorDocumento porDocumento) {
+      ObservacionesPorDocumento porDocumento,
+      BorradorPromocionService promocion) {
     this.authorization = authorization;
     this.legalCases = legalCases;
     this.writingFiles = writingFiles;
     this.titleStudies = titleStudies;
     this.titleObservations = titleObservations;
     this.porDocumento = porDocumento;
+    this.promocion = promocion;
   }
 
   @Transactional
@@ -147,9 +151,10 @@ public class RegularizacionEscrituracionService {
   }
 
   private LegalCase requireEjd(UUID caseId, UUID tenantId) {
+    UUID oficial = promocion.asegurarExpediente(caseId);
     LegalCase legalCase =
         legalCases
-            .findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
+            .findByIdAndTenantIdAndDeletedAtIsNull(oficial, tenantId)
             .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));
     if (!"EJD".equals(legalCase.getCaseType())) {
       throw ApiException.badRequest("Solo expedientes de escrituración admiten regularización.");

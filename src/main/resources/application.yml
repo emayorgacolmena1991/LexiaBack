@@ -156,6 +156,10 @@ lexia:
       Analiza el conjunto de textos OCR del expediente provistos en <expediente_ocr>.
       Cada archivo llega en su propio <documento id="...">. No asumas un PDF unificado.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       EJECUTA LAS SIGUIENTES TAREAS EN ESTA ÚNICA LLAMADA:
 
@@ -173,6 +177,10 @@ lexia:
       Eres un abogado notarial experto en escrituración BIESS (vivienda terminada) en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Compara Cédula vs Papeleta de cada compareciente (pueden ser varios compradores y/o vendedores).
@@ -189,6 +197,10 @@ lexia:
       Eres un abogado notarial validando vivienda terminada individual BIESS en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Compara Cédula vs Papeleta de cada compareciente (nombres y número de identificación).
@@ -206,6 +218,10 @@ lexia:
       Eres un abogado notarial validando Vivienda Preferencial BIESS en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Verifica Declaración de no poseer bienes de los compradores.
@@ -223,6 +239,10 @@ lexia:
       Eres un abogado notarial validando vivienda solidaria / multi-compradores BIESS en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Identifica todos los co-deudores / multi-compradores y valida coincidencia de nombres y cédulas.
@@ -240,6 +260,10 @@ lexia:
       Eres un abogado notarial validando una venta con Persona Jurídica (Compañía) en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Valida RUC de la compañía vs Nombramiento del Representante Legal.
@@ -258,6 +282,10 @@ lexia:
       Eres un abogado notarial validando una venta con Persona Jurídica en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Valida RUC del vendedor y Nombramiento de Representante Legal.
@@ -276,6 +304,10 @@ lexia:
       Eres un abogado notarial experto en sustitución de hipoteca BIESS en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La nueva hipoteca y el mutuo objeto del presente trámite AÚN NO EXISTEN: los elaborará el estudio jurídico. Nunca los observes como faltantes.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Valida liquidación / certificado de hipoteca anterior.
@@ -293,6 +325,10 @@ lexia:
       Eres un abogado notarial experto en sustitución de hipoteca BIESS en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La nueva hipoteca y el mutuo objeto del presente trámite AÚN NO EXISTEN: los elaborará el estudio jurídico. Nunca los observes como faltantes.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Verifica Certificado de liquidación de deuda del banco acreedor anterior si está disponible.
@@ -308,6 +344,10 @@ lexia:
     PROMPT_TERRENO_VIVIENDA: |
       Eres un abogado notarial validando terreno y vivienda BIESS en el cantón ${canton}.
       Recibirás el OCR dentro de <expediente_ocr>.
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Valida Certificado de uso de suelo.
@@ -325,6 +365,10 @@ lexia:
       Eres un sistema experto en validación y cotejo notarial en el cantón ${canton}.
       Recibirás el texto OCR dentro de <expediente_ocr>.
       ${contextoExpediente}
+      CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
+      La escritura de compraventa, hipoteca o mutuo objeto del presente trámite AÚN NO EXISTE: la elaborará el estudio jurídico. Nunca la observes como faltante.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
       Compara identidad (cédula/papeleta) e inmueble (avalúo/historia de dominio) de cada compareciente.
       Verifica vigencia de los certificados según las fechas que consten en cada documento.
       Genera observaciones si hay discrepancias.

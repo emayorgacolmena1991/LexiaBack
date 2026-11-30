@@ -1,7 +1,9 @@
 package com.lexia.api.modules.expedientes.escrituracion.secuencial;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -18,6 +20,7 @@ import com.lexia.api.modules.expedientes.escrituracion.core.MinutaDraft;
 import com.lexia.api.modules.expedientes.escrituracion.core.MinutaDraftRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.ObservacionesPorDocumento;
 import com.lexia.api.modules.expedientes.escrituracion.core.TitleObservationRepository;
+import com.lexia.api.modules.expedientes.escrituracion.core.TitleStudy;
 import com.lexia.api.modules.expedientes.escrituracion.core.TitleStudyRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.WritingFile;
 import com.lexia.api.modules.expedientes.escrituracion.core.WritingFileRepository;
@@ -104,7 +107,8 @@ class ExpedienteEstadoServiceTest {
             caseStages,
             stageDefs,
             mock(ObservacionesPorDocumento.class),
-            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class));
+            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
+            promocionQueResuelve());
 
     EstadoMinutaBorrador estado = service.hidratar(caseId);
 
@@ -118,6 +122,52 @@ class ExpedienteEstadoServiceTest {
   }
 
   @Test
+  void dictamenConValidacionesLlegaAlEstado() {
+    UUID tenant = UUID.randomUUID();
+    UUID caseId = UUID.randomUUID();
+    UUID writingId = UUID.randomUUID();
+    AuthContext.set(
+        new AuthPrincipal(UUID.randomUUID(), UUID.randomUUID(), tenant, UUID.randomUUID()));
+
+    when(legalCases.findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenant))
+        .thenReturn(Optional.of(mock(LegalCase.class)));
+    when(documentos.cargar(caseId, tenant)).thenReturn(List.of());
+    WritingFile file = mock(WritingFile.class);
+    when(file.getId()).thenReturn(writingId);
+    when(writingFiles.findByCaseIdAndTenantIdAndDeletedAtIsNull(caseId, tenant))
+        .thenReturn(Optional.of(file));
+    TitleStudy study = TitleStudy.create(tenant, writingId);
+    study.applyResult("WITH_OBSERVATIONS", "Observado");
+    study.registrarValidaciones(List.of("Avalúo vigente", "Sin gravámenes"));
+    when(titleStudies.findFirstByWritingFileIdAndTenantIdOrderByCreatedAtDesc(writingId, tenant))
+        .thenReturn(Optional.of(study));
+    when(datosBiess.cargar(caseId, tenant)).thenReturn(new DatosBiessMinuta(null, null, null, null));
+
+    ExpedienteEstadoService service =
+        new ExpedienteEstadoService(
+            authorization,
+            legalCases,
+            writingFiles,
+            minutaDrafts,
+            titleStudies,
+            titleObservations,
+            extractedData,
+            datosBiess,
+            documentos,
+            minutas,
+            caseStages,
+            stageDefs,
+            mock(ObservacionesPorDocumento.class),
+            mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
+            promocionQueResuelve());
+
+    EstadoMinutaBorrador estado = service.hidratar(caseId);
+
+    assertThat(estado.dictamen().validaciones())
+        .containsExactly("Avalúo vigente", "Sin gravámenes");
+  }
+
+  @Test
   void wizardStepRetomaEstudioOMinuta() {
     assertEquals(1, ExpedienteEstadoService.wizardStep("e1", 1, false, false, false, false));
     assertEquals(2, ExpedienteEstadoService.wizardStep("e1", 1, false, false, false, true));
@@ -126,5 +176,13 @@ class ExpedienteEstadoServiceTest {
     assertEquals(4, ExpedienteEstadoService.wizardStep("e2", 2, false, true, true, true));
     assertEquals(4, ExpedienteEstadoService.wizardStep("e1", 1, false, false, true, false));
     assertEquals(5, ExpedienteEstadoService.wizardStep("e4", 4, true, true, true, true));
+  }
+
+  /** Promoción mock: los ids que llegan ya son oficiales (sin borrador). */
+  private static com.lexia.api.modules.expedientes.caso.BorradorPromocionService promocionQueResuelve() {
+    var promocion = mock(com.lexia.api.modules.expedientes.caso.BorradorPromocionService.class);
+    org.mockito.Mockito.lenient().when(promocion.expedienteOficial(any()))
+        .thenAnswer(inv -> java.util.Optional.of(inv.getArgument(0)));
+    return promocion;
   }
 }

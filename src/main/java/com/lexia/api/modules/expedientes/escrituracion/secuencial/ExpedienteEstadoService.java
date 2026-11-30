@@ -2,6 +2,7 @@ package com.lexia.api.modules.expedientes.escrituracion.secuencial;
 
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.expedientes.documentos.ExtractedData;
 import com.lexia.api.modules.expedientes.documentos.ExtractedDataRepository;
@@ -65,6 +66,7 @@ public class ExpedienteEstadoService {
   private final ProcessStageDefRepository stageDefs;
   private final ObservacionesPorDocumento porDocumento;
   private final NotaryRemisionRepository notaryRemisiones;
+  private final BorradorPromocionService promocion;
 
   public ExpedienteEstadoService(
       AuthorizationService authorization,
@@ -80,7 +82,8 @@ public class ExpedienteEstadoService {
       CaseStageRepository caseStages,
       ProcessStageDefRepository stageDefs,
       ObservacionesPorDocumento porDocumento,
-      NotaryRemisionRepository notaryRemisiones) {
+      NotaryRemisionRepository notaryRemisiones,
+      BorradorPromocionService promocion) {
     this.authorization = authorization;
     this.legalCases = legalCases;
     this.writingFiles = writingFiles;
@@ -95,6 +98,7 @@ public class ExpedienteEstadoService {
     this.stageDefs = stageDefs;
     this.porDocumento = porDocumento;
     this.notaryRemisiones = notaryRemisiones;
+    this.promocion = promocion;
   }
 
   /**
@@ -196,7 +200,10 @@ public class ExpedienteEstadoService {
     UUID tenantId = AuthContext.require().tenantId();
     var legalCase =
         legalCases
-            .findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
+            .findByIdAndTenantIdAndDeletedAtIsNull(
+                promocion.expedienteOficial(caseId)
+                    .orElseThrow(() -> ApiException.notFound("Expediente no encontrado.")),
+                tenantId)
             .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));
     return buildEstado(legalCase, tenantId);
   }
@@ -310,7 +317,8 @@ public class ExpedienteEstadoService {
     }
     String token = ref.trim();
     try {
-      UUID id = UUID.fromString(token);
+      UUID id = promocion.expedienteOficial(UUID.fromString(token))
+          .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));
       return legalCases
           .findByIdAndTenantIdAndDeletedAtIsNull(id, tenantId)
           .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));

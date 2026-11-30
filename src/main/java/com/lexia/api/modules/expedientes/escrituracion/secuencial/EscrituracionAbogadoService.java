@@ -78,7 +78,8 @@ public class EscrituracionAbogadoService {
     authorization.requirePermission("expedientes:caso:leer");
     UUID tenantId = AuthContext.require().tenantId();
     LegalCase legalCase = requireCase(caseId, tenantId);
-    WritingFile file = writingFiles.findByCaseIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId).orElse(null);
+    WritingFile file =
+        writingFiles.findByCaseIdAndTenantIdAndDeletedAtIsNull(legalCase.getId(), tenantId).orElse(null);
     if (file == null) {
       return new WritingSnapshot(
           null,
@@ -96,6 +97,7 @@ public class EscrituracionAbogadoService {
     authorization.requirePermission("expedientes:caso:escribir");
     UUID tenantId = AuthContext.require().tenantId();
     LegalCase legalCase = requireCase(caseId, tenantId);
+    UUID oficial = legalCase.getId();
     if (!"EJD".equals(legalCase.getCaseType())) {
       throw new AuthException(
           HttpStatus.BAD_REQUEST, "NOT_EJD", "Solo expedientes EJD admiten producto BIESS.");
@@ -115,8 +117,8 @@ public class EscrituracionAbogadoService {
 
     WritingFile file =
         writingFiles
-            .findByCaseIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
-            .orElseGet(() -> writingFiles.save(WritingFile.create(tenantId, caseId)));
+            .findByCaseIdAndTenantIdAndDeletedAtIsNull(oficial, tenantId)
+            .orElseGet(() -> writingFiles.save(WritingFile.create(tenantId, oficial)));
     file.applyProduct(producto.getCode(), canton, ingestion);
     writingFiles.save(file);
 
@@ -202,8 +204,15 @@ public class EscrituracionAbogadoService {
   }
 
   private LegalCase requireCase(UUID caseId, UUID tenantId) {
+    UUID oficial =
+        promocion
+            .expedienteOficial(caseId)
+            .orElseThrow(
+                () ->
+                    new AuthException(
+                        HttpStatus.NOT_FOUND, "NOT_FOUND", "El expediente aún no fue creado; continúe al paso 3."));
     return legalCases
-        .findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
+        .findByIdAndTenantIdAndDeletedAtIsNull(oficial, tenantId)
         .orElseThrow(
             () -> new AuthException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Expediente no encontrado."));
   }

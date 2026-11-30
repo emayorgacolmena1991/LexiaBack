@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -252,9 +253,27 @@ public class ComparecientesService {
     if (tenantId == null || borradorId == null || caseId == null || borradorId.equals(caseId)) {
       return;
     }
-    List<Compareciente> filas = repo.findByTenantIdAndExpedienteIdOrderByParteAscOrdenAsc(tenantId, borradorId);
-    filas.forEach(c -> c.moverA(caseId));
-    repo.saveAll(filas);
+    // Mismo compareciente = mismo rol, identificación y nombres en el expediente oficial.
+    List<Compareciente> enOficial =
+        repo.findByTenantIdAndExpedienteIdOrderByParteAscOrdenAsc(tenantId, caseId);
+    List<Compareciente> aMover = new ArrayList<>();
+    for (Compareciente c :
+        repo.findByTenantIdAndExpedienteIdOrderByParteAscOrdenAsc(tenantId, borradorId)) {
+      boolean yaEsta =
+          enOficial.stream()
+              .anyMatch(
+                  o ->
+                      Objects.equals(o.getRol(), c.getRol())
+                          && Objects.equals(o.getIdentificacion(), c.getIdentificacion())
+                          && Objects.equals(o.getNombres(), c.getNombres()));
+      if (yaEsta) {
+        repo.delete(c);
+      } else {
+        c.moverA(caseId);
+        aMover.add(c);
+      }
+    }
+    repo.saveAll(aMover);
   }
 
   // ---------------------------------------------------------------- apoyo
