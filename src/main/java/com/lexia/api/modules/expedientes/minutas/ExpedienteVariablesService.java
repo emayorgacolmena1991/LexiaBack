@@ -75,7 +75,9 @@ public class ExpedienteVariablesService {
         new LinkedHashSet<>(
             catalogo.resolve(descriptor.productCode(), descriptor.templateKind()).campos());
     for (CampoPlantilla campo : CampoPlantilla.values()) {
-      campos.add(campo.tag());
+      if (campo != CampoPlantilla.CUOTA) {
+        campos.add(campo.tag());
+      }
     }
     campos.add(MONTO_LETRAS);
     Set<String> conocidos = new MinutaViviendaData().toTemplateMap().keySet();
@@ -138,7 +140,8 @@ public class ExpedienteVariablesService {
   public VariablesConsolidadas consolidar(
       MinutaTemplateDescriptor descriptor, MinutaViviendaData data) {
     MinutaViviendaData safe = data == null ? new MinutaViviendaData() : data;
-    Map<String, Object> map = safe.toTemplateMap();
+    // El formulario muestra y valida el número crudo, nunca «número (LETRAS)».
+    Map<String, Object> map = safe.toTemplateMap(false);
     Map<String, String> variables = new LinkedHashMap<>();
     Map<String, String> etiquetas = new LinkedHashMap<>();
     List<String> pendientes = new ArrayList<>();
@@ -263,8 +266,12 @@ public class ExpedienteVariablesService {
     }
     try {
       Map<String, String> leidos = mapper.readValue(json, MAPA);
-      Map<String, String> out = leidos == null ? new LinkedHashMap<>() : new LinkedHashMap<>(leidos);
-      out.keySet().removeIf(k -> MONTO_LETRAS.equals(MinutaTagAliases.canonico(k)));
+      Map<String, String> out = new LinkedHashMap<>();
+      if (leidos != null) {
+        // Overrides guardados con alias (antes de la normalización) pasan a su canónico.
+        leidos.forEach((k, v) -> out.put(MinutaTagAliases.canonico(k), v));
+      }
+      out.keySet().removeIf(MONTO_LETRAS::equals);
       return out;
     } catch (JsonProcessingException e) {
       LOG.warn("Overrides de minuta ilegibles: {}", e.getMessage());

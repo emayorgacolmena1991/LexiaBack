@@ -84,24 +84,27 @@ public final class InformeLegal {
 
   private InformeLegal() {}
 
-  /** Datos sin los cuales no se genera (etiqueta legible, en orden del informe). */
-  public static List<String> faltantes(Datos d) {
-    List<String> out = new ArrayList<>();
-    falta(out, d.nip(), "NIP");
-    falta(out, d.propietarios(), "Propietarios / deudores (compradores)");
-    falta(out, d.tipoContrato(), "Tipo de contrato (producto)");
-    falta(out, d.descripcionInmueble(), "Descripción del inmueble");
-    falta(out, d.parroquia(), "Parroquia");
-    falta(out, d.canton(), "Cantón");
-    falta(out, d.provincia(), "Provincia");
-    falta(out, d.cuantia(), "Cuantía (monto del préstamo)");
-    falta(out, d.notaria(), "Notaría de la escritura nueva");
-    falta(out, d.fechaEscritura(), "Fecha de la escritura nueva");
-    falta(out, d.fechaInscripcion(), "Fecha de inscripción de la escritura nueva");
+  /** Faltante del informe: código estable para la UI y etiqueta legible. */
+  public record Faltante(String codigo, String etiqueta) {}
+
+  /** Datos sin los cuales no se genera, en orden del informe. */
+  public static List<Faltante> faltantes(Datos d) {
+    List<Faltante> out = new ArrayList<>();
+    falta(out, d.nip(), "NIP", "NIP");
+    falta(out, d.propietarios(), "PROPIETARIOS", "Propietarios / deudores (compradores)");
+    falta(out, d.tipoContrato(), "TIPO_CONTRATO", "Tipo de contrato (producto)");
+    falta(out, d.descripcionInmueble(), "DESCRIPCION_INMUEBLE", "Descripción del inmueble");
+    falta(out, d.parroquia(), "PARROQUIA", "Parroquia");
+    falta(out, d.canton(), "CANTON", "Cantón");
+    falta(out, d.provincia(), "PROVINCIA", "Provincia");
+    falta(out, d.cuantia(), "CUANTIA", "Cuantía (monto del préstamo)");
+    falta(out, d.notaria(), "NOTARIA", "Notaría de la escritura nueva");
+    falta(out, d.fechaEscritura(), "FECHA_ESCRITURA", "Fecha de la escritura nueva");
+    falta(out, d.fechaInscripcion(), "FECHA_INSCRIPCION", "Fecha de inscripción de la escritura nueva");
     if (d.conVendedores()) {
-      falta(out, d.vendedores(), "Vendedores");
+      falta(out, d.vendedores(), "VENDEDORES", "Vendedores");
     }
-    falta(out, d.fechaEmision(), "Fecha de emisión del informe");
+    falta(out, d.fechaEmision(), "FECHA_EMISION", "Fecha de emisión del informe");
     return out;
   }
 
@@ -155,9 +158,9 @@ public final class InformeLegal {
     cell.setCellValue(valor);
   }
 
-  private static void falta(List<String> out, String valor, String etiqueta) {
+  private static void falta(List<Faltante> out, String valor, String codigo, String etiqueta) {
     if (v(valor).isEmpty()) {
-      out.add(etiqueta);
+      out.add(new Faltante(codigo, etiqueta));
     }
   }
 

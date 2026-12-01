@@ -205,7 +205,8 @@ class DocxMinutaRendererTest {
     assertFalse(text.contains("{{"), "Quedaron placeholders");
     assertFalse(text.contains("nodata"), "Quedaron datos sin resolver");
     assertTrue(text.contains("V_nombre_conyuge_1"));
-    assertTrue(text.contains(CEDULA_LETRAS + " (" + CEDULA + ")"));
+    assertTrue(text.contains(CEDULA), "Contrato: cédula sin letras");
+    assertFalse(text.contains(CEDULA_LETRAS), "Contrato: sin letras en la cédula");
     assertTrue(text.contains("V_nombre_afiliado"));
     assertTrue(text.contains("Plazo 300 meses,"));
     assertFalse(text.contains("meses meses"));
@@ -266,7 +267,8 @@ class DocxMinutaRendererTest {
                 + "(USD 85.000,00) más"),
         "Monto: letras primero y la cifra entre paréntesis");
     assertFalse(text.contains("Son:"));
-    assertTrue(text.contains(CEDULA_LETRAS));
+    assertTrue(text.contains(CEDULA), "Contrato: cédula sin letras");
+    assertFalse(text.contains(CEDULA_LETRAS));
   }
 
   @Test

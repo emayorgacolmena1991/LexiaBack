@@ -61,6 +61,8 @@ class TipoDocumentoCodigoTest {
                     new DocumentoRequisitoItem("AVALUO", "Avalúo del inmueble", true, 0, null, 2)),
                 List.of()));
     when(caseDocs.context(CASO.toString())).thenReturn(expediente);
+    when(caseDocs.clasificacionActual(eq(expediente), anyString()))
+        .thenReturn(new CaseDocumentoStore.ClasificacionActual(null, false));
     carga =
         new CargaDocumentoService(
             mock(ActoNotarialService.class),

@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -167,7 +168,7 @@ public class MinutaGenerationService {
       completarDesdeConsolidado(tenantId, caseId, base);
     }
     DatosBiessMinuta biess = datosBiess.cargar(caseId, tenantId);
-    Map<String, String> precio = precioFormaPago.capa(tenantId, caseId);
+    Map<String, String> precio = capaPrecio(tenantId, caseId, kind);
     MinutaViviendaData data = variablesService.fusionar(base, biess, precio, overrides);
     return respuestaVariables(
         draft,
@@ -206,7 +207,6 @@ public class MinutaGenerationService {
     }
     if (draft == null) {
       // Sin borrador, la vista previa lo crea: es generar. Un borrador existente se sigue viendo.
-      exigirPrecioCompraventa(tenantId, caseId, kind);
       base = datosBase(tenantId, caseId, legalCase, null, product, kind);
       draft = minutaDrafts.save(MinutaDraft.create(tenantId, file.getId(), product, kind));
     } else if (base == null) {
@@ -220,7 +220,7 @@ public class MinutaGenerationService {
         variablesService.normalizarOverrides(descriptor, request == null ? null : request.variables()));
     // La tienda BIESS solo guarda la captura: los cambios manuales viven en los overrides.
     DatosBiessMinuta biessGuardado = datosBiess.cargar(caseId, tenantId);
-    Map<String, String> precio = precioFormaPago.capa(tenantId, caseId);
+    Map<String, String> precio = capaPrecio(tenantId, caseId, kind);
     MinutaViviendaData data = variablesService.fusionar(base, biessGuardado, precio, overrides);
 
     byte[] docx =
@@ -280,7 +280,7 @@ public class MinutaGenerationService {
       completarDesdeConsolidado(tenantId, caseId, base);
     }
     DatosBiessMinuta biess = datosBiess.cargar(caseId, tenantId);
-    Map<String, String> precio = precioFormaPago.capa(tenantId, caseId);
+    Map<String, String> precio = capaPrecio(tenantId, caseId, kind);
     return variablesService.fusionar(base, biess, precio, overrides);
   }
 
@@ -517,7 +517,6 @@ public class MinutaGenerationService {
           "Plantilla no disponible para este producto (o la suministra la compañía): " + kind);
     }
 
-    exigirPrecioCompraventa(tenantId, caseId, kind);
     MinutaTemplateDescriptor descriptor = catalog.require(product, kind);
     MinutaViviendaData base =
         datosBase(
@@ -531,7 +530,7 @@ public class MinutaGenerationService {
     MinutaDraft anterior = ultimoDraft(file, tenantId, kind);
     Map<String, String> overrides =
         variablesService.leerOverrides(anterior == null ? null : anterior.getOverrides());
-    Map<String, String> precio = precioFormaPago.capa(tenantId, caseId);
+    Map<String, String> precio = capaPrecio(tenantId, caseId, kind);
     MinutaViviendaData data =
         variablesService.fusionar(base, datosBiess.cargar(caseId, tenantId), precio, overrides);
     validarCriticos(descriptor, data, caseId);
@@ -803,6 +802,7 @@ public class MinutaGenerationService {
   public DownloadedMinuta descargar(UUID caseId, UUID minutaId) {
     authorization.requirePermission("expedientes:caso:leer");
     MinutaDraft draft = requireDraft(caseId, minutaId);
+    exigirPrecioCompraventa(draft.getTenantId(), caseId, draft.getTemplateKind());
     byte[] bytes = leerDocx(draft);
     String fileName =
         catalog
@@ -862,6 +862,21 @@ public class MinutaGenerationService {
     return renderer.camposPendientes(descriptor, data).stream()
         .map(MinutaViviendaData::etiqueta)
         .toList();
+  }
+
+  /** Sin precio, la vista previa marca el precio, entrada, saldo y forma de pago como pendientes. */
+  private Map<String, String> capaPrecio(UUID tenantId, UUID caseId, String kind) {
+    Map<String, String> capa = precioFormaPago.capa(tenantId, caseId);
+    if (!"MINUTA_COMPRAVENTA".equals(kind) || PrecioFormaPago.tienePrecio(capa)) {
+      return capa;
+    }
+    Map<String, String> out = new LinkedHashMap<>(capa);
+    for (String tag : PrecioFormaPago.CAPA) {
+      if (!StringUtils.hasText(out.get(tag))) {
+        out.put(tag, MinutaViviendaData.PRECIO_PENDIENTE);
+      }
+    }
+    return out;
   }
 
   private void exigirPrecioCompraventa(UUID tenantId, UUID caseId, String kind) {

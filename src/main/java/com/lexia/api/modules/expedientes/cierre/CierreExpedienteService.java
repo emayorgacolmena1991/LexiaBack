@@ -111,8 +111,22 @@ public class CierreExpedienteService {
       String pagoObras,
       boolean cartaDisponible,
       List<String> faltantesCarta,
-      List<String> faltantesInforme,
-      List<String> avisosInforme) {}
+      List<InformeLegal.Faltante> faltantesInforme,
+      List<String> avisosInforme,
+      CamposInforme camposInforme) {}
+
+  public static final String ORIGEN_MANUAL = "MANUAL";
+  public static final String ORIGEN_PROPUESTO = "PROPUESTO";
+
+  /** Valor del informe y de dónde sale: MANUAL, PROPUESTO o null (sin valor). */
+  public record CampoInforme(String valor, String origen) {}
+
+  public record CamposInforme(
+      CampoInforme parroquia,
+      CampoInforme canton,
+      CampoInforme provincia,
+      CampoInforme cuantia,
+      CampoInforme descripcionInmueble) {}
 
   /** Lo que necesita el paso 5: sin armar el informe. */
   public record EstadoCartaDTO(
@@ -123,11 +137,17 @@ public class CierreExpedienteService {
       String pagoObras,
       List<String> faltantesCarta) {}
 
+  /** Vacío en un campo del informe = volver al valor propuesto. */
   public record DatosCierreRequest(
       LocalDate fechaEscritura,
       @Size(max = 200) String notaria,
       LocalDate fechaInscripcion,
-      LocalDate fechaInforme) {}
+      LocalDate fechaInforme,
+      @Size(max = 120) String parroquia,
+      @Size(max = 120) String canton,
+      @Size(max = 120) String provincia,
+      @Size(max = 30) String cuantia,
+      @Size(max = 4000) String descripcionInmueble) {}
 
   /** VENDEDOR, CLIENTE, FINANCIADO o vacío (sin marcar). */
   public record PagosCartaRequest(
@@ -149,9 +169,16 @@ public class CierreExpedienteService {
   public DatosCierreDTO guardar(UUID id, DatosCierreRequest body) {
     UUID tenantId = tenant();
     LegalCase legalCase = requireCase(id, tenantId);
-    DatosCierreRequest b = body == null ? new DatosCierreRequest(null, null, null, null) : body;
+    DatosCierreRequest b =
+        body == null ? new DatosCierreRequest(null, null, null, null, null, null, null, null, null) : body;
     legalCase.setDatosCierre(
         b.fechaEscritura(), blankToNull(b.notaria()), b.fechaInscripcion(), b.fechaInforme());
+    legalCase.setDatosInforme(
+        blankToNull(b.parroquia()),
+        blankToNull(b.canton()),
+        blankToNull(b.provincia()),
+        cuantia(b.cuantia()),
+        blankToNull(b.descripcionInmueble()));
     legalCases.save(legalCase);
     LOG.info("Datos de cierre guardados case={}", legalCase.getId());
     return dto(legalCase, tenantId);
@@ -254,7 +281,7 @@ public class CierreExpedienteService {
     LegalCase legalCase = requireCase(id, tenantId);
     InformeLegal.Datos datos =
         datosInforme(legalCase, tenantId, minutas.datosConsolidados(tenantId, legalCase.getId()));
-    List<String> faltantes = InformeLegal.faltantes(datos);
+    List<InformeLegal.Faltante> faltantes = InformeLegal.faltantes(datos);
     if (!faltantes.isEmpty()) {
       throw faltan("INFORME_INCOMPLETO", "Faltan datos para el informe legal.", faltantes);
     }
@@ -275,20 +302,22 @@ public class CierreExpedienteService {
     String producto = producto(legalCase, tenantId);
     boolean sustitucion =
         MinutaTemplateCatalog.PRODUCT_SUSTITUCION_HIPOTECA.equalsIgnoreCase(codigoProducto(legalCase, tenantId));
-    String bruta = limpio(d.getDescripcionInmuebleHipoteca());
-    if (bruta.isEmpty()) {
-      bruta = limpio(d.getDescripcionInmueblesAntecedentes());
+    CamposInforme campos = camposInforme(legalCase, d);
+    boolean descripcionPropuesta = ORIGEN_PROPUESTO.equals(campos.descripcionInmueble().origen());
+    String brutaMinuta = limpio(d.getDescripcionInmuebleHipoteca());
+    if (brutaMinuta.isEmpty()) {
+      brutaMinuta = limpio(d.getDescripcionInmueblesAntecedentes());
     }
-    InformeLegal.Descripcion descripcion = InformeLegal.sinLinderos(bruta);
+    InformeLegal.Descripcion descripcion = InformeLegal.sinLinderos(brutaMinuta);
     return new InformeLegal.Datos(
         limpio(legalCase.getNumeroInstancia()),
         PartesCierre.nombres(partes.compradores()),
         tipoContrato(legalCase, tenantId, producto),
-        descripcion.texto(),
-        limpio(d.getParroquiaInmueble()).toUpperCase(ES),
-        limpio(d.getCantonInmueble()).toUpperCase(ES),
-        limpio(d.getProvinciaInmueble()).toUpperCase(ES),
-        monto(limpio(d.getMontoPrestamo())),
+        campos.descripcionInmueble().valor(),
+        campos.parroquia().valor().toUpperCase(ES),
+        campos.canton().valor().toUpperCase(ES),
+        campos.provincia().valor().toUpperCase(ES),
+        campos.cuantia().valor(),
         limpio(legalCase.getCierreNotaria()),
         CartaFinanciamiento.fechaLarga(legalCase.getCierreFechaEscritura()),
         CartaFinanciamiento.fechaLarga(legalCase.getCierreFechaInscripcion()),
@@ -299,7 +328,36 @@ public class CierreExpedienteService {
         parametro(tenantId, TenantParameterService.KEY_FIRMA_ABOGADO, ""),
         parametro(tenantId, TenantParameterService.KEY_FIRMA_REGISTRO, ""),
         !sustitucion,
-        descripcion.revisar() ? List.of(InformeLegal.AVISO_DESCRIPCION) : List.of());
+        descripcionPropuesta && descripcion.revisar() ? List.of(InformeLegal.AVISO_DESCRIPCION) : List.of());
+  }
+
+  /**
+   * Valor manual del cierre si existe; si no, el propuesto (minuta, o vacío si falta). Sin minuta
+   * no se propone nada: el abogado lo escribe.
+   */
+  CamposInforme camposInforme(LegalCase legalCase, MinutaViviendaData d) {
+    String bruta = limpio(d.getDescripcionInmuebleHipoteca());
+    if (bruta.isEmpty()) {
+      bruta = limpio(d.getDescripcionInmueblesAntecedentes());
+    }
+    return new CamposInforme(
+        valor(legalCase.getCierreParroquia(), limpio(d.getParroquiaInmueble())),
+        valor(legalCase.getCierreCanton(), limpio(d.getCantonInmueble())),
+        valor(legalCase.getCierreProvincia(), limpio(d.getProvinciaInmueble())),
+        valor(
+            legalCase.getCierreCuantia() == null ? null : formatoMonto(legalCase.getCierreCuantia()),
+            monto(limpio(d.getMontoPrestamo()))),
+        valor(legalCase.getCierreDescripcionInmueble(), InformeLegal.sinLinderos(bruta).texto()));
+  }
+
+  static CampoInforme valor(String manual, String propuesto) {
+    if (StringUtils.hasText(manual)) {
+      return new CampoInforme(manual.trim(), ORIGEN_MANUAL);
+    }
+    if (StringUtils.hasText(propuesto)) {
+      return new CampoInforme(propuesto.trim(), ORIGEN_PROPUESTO);
+    }
+    return new CampoInforme("", null);
   }
 
   /**
@@ -452,7 +510,8 @@ public class CierreExpedienteService {
             PartesCierre.de(filas(tenantId, legalCase.getId()), minuta).compradores(),
             legalCase.getNumeroInstancia()),
         InformeLegal.faltantes(informe),
-        informe.avisos());
+        informe.avisos(),
+        camposInforme(legalCase, minuta));
   }
 
   private LegalCase requireCase(UUID id, UUID tenantId) {
@@ -514,12 +573,22 @@ public class CierreExpedienteService {
    * escribe y la cuantía queda en faltantes.
    */
   static String monto(String valor) {
-    return NumeroALetras.parsearMonto(valor)
-        .map(
-            n ->
-                new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.forLanguageTag("es-EC")))
-                    .format(n))
-        .orElse("");
+    return NumeroALetras.parsearMonto(valor).map(CierreExpedienteService::formatoMonto).orElse("");
+  }
+
+  static String formatoMonto(java.math.BigDecimal n) {
+    return new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.forLanguageTag("es-EC")))
+        .format(n);
+  }
+
+  /** Cuantía manual: «85.000,00» o «85000»; vacío = sin valor manual. */
+  static java.math.BigDecimal cuantia(String valor) {
+    if (!StringUtils.hasText(valor)) {
+      return null;
+    }
+    return NumeroALetras.parsearMonto(valor.trim())
+        .filter(n -> n.signum() > 0)
+        .orElseThrow(() -> ApiException.badRequest("La cuantía no es válida."));
   }
 
   private static String pagador(String codigo) {
@@ -531,7 +600,7 @@ public class CierreExpedienteService {
         .orElseThrow(() -> ApiException.badRequest("Pagador no válido: use VENDEDOR, CLIENTE o FINANCIADO."));
   }
 
-  private static ApiException faltan(String code, String mensaje, List<String> faltantes) {
+  private static ApiException faltan(String code, String mensaje, List<?> faltantes) {
     return new ApiException(
         HttpStatus.UNPROCESSABLE_ENTITY, code, mensaje, List.of(), Map.of("faltantes", List.copyOf(faltantes)));
   }

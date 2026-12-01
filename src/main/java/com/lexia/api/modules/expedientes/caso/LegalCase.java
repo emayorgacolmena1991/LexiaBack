@@ -75,6 +75,22 @@ public class LegalCase implements Persistable<UUID> {
   @Column(name = "cierre_fecha_informe")
   private java.time.LocalDate cierreFechaInforme;
 
+  /** Informe legal (V126): valores manuales; NULL = usar el propuesto (minuta, BIESS, comparecientes). */
+  @Column(name = "cierre_parroquia", length = 120)
+  private String cierreParroquia;
+
+  @Column(name = "cierre_canton", length = 120)
+  private String cierreCanton;
+
+  @Column(name = "cierre_provincia", length = 120)
+  private String cierreProvincia;
+
+  @Column(name = "cierre_cuantia", precision = 18, scale = 2)
+  private java.math.BigDecimal cierreCuantia;
+
+  @Column(name = "cierre_descripcion_inmueble", columnDefinition = "text")
+  private String cierreDescripcionInmueble;
+
   /** Carta de financiamiento: VENDEDOR, CLIENTE o FINANCIADO (null = sin marcar). */
   @Column(name = "carta_pago_plusvalia", length = 12)
   private String cartaPagoPlusvalia;
@@ -292,6 +308,41 @@ public class LegalCase implements Persistable<UUID> {
 
   public java.time.LocalDate getCierreFechaInforme() {
     return cierreFechaInforme;
+  }
+
+  public String getCierreParroquia() {
+    return cierreParroquia;
+  }
+
+  public String getCierreCanton() {
+    return cierreCanton;
+  }
+
+  public String getCierreProvincia() {
+    return cierreProvincia;
+  }
+
+  public java.math.BigDecimal getCierreCuantia() {
+    return cierreCuantia;
+  }
+
+  public String getCierreDescripcionInmueble() {
+    return cierreDescripcionInmueble;
+  }
+
+  /** Valores manuales del informe; null = volver al propuesto. No toca minuta ni contrato. */
+  public void setDatosInforme(
+      String parroquia,
+      String canton,
+      String provincia,
+      java.math.BigDecimal cuantia,
+      String descripcionInmueble) {
+    this.cierreParroquia = parroquia;
+    this.cierreCanton = canton;
+    this.cierreProvincia = provincia;
+    this.cierreCuantia = cuantia;
+    this.cierreDescripcionInmueble = descripcionInmueble;
+    this.updatedAt = Instant.now();
   }
 
   public void setDatosCierre(

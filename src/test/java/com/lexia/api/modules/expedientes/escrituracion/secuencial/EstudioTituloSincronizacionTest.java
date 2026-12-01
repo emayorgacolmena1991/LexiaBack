@@ -75,6 +75,7 @@ class EstudioTituloSincronizacionTest {
         .delete(any());
     BorradorPromocionService promocion = mock(BorradorPromocionService.class);
     when(promocion.asegurarExpediente(CASO)).thenReturn(CASO);
+    when(promocion.expedienteOficial(any())).thenAnswer(inv -> java.util.Optional.of(inv.getArgument(0)));
     service =
         new EscrituracionAbogadoService(
             legalCases,

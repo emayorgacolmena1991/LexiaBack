@@ -236,27 +236,26 @@ class MinutaGenerationOverridesTest {
   }
 
   @Test
-  void minutaCompraventaSinPrecioNoSeGenera() {
+  void previsualizarSinPrecioMarcaElPrecioComoPendiente() throws Exception {
     when(precioFormaPago.capa(any(), any())).thenReturn(Map.of());
-    ApiException ex =
-        assertThrows(
-            ApiException.class, () -> service.generar(CASO, new CrearMinutaRequest(TIPO, null)));
-    assertEquals("PRECIO_REQUERIDO", ex.getCode());
+    service.previsualizar(CASO, TIPO, new PreviewMinutaRequest(Map.of(), null));
+
+    String texto = texto(storage.resolve("data").resolve(guardados.get(0).getStoragePath()));
+    assertTrue(texto.contains("[PENDIENTE: precio de venta y forma de pago]"), texto);
   }
 
   @Test
-  void previsualizarSinPrecioNoCreaBorradorPeroSigueMostrandoElExistente() {
-    PreviewMinutaRequest request = new PreviewMinutaRequest(Map.of("nombre_vendedor", VENDEDOR), null);
+  void descargarCompraventaSinPrecioEsPrecioRequerido() throws Exception {
+    service.previsualizar(CASO, TIPO, new PreviewMinutaRequest(Map.of(), null));
+    MinutaDraft draft = guardados.get(0);
+    when(drafts.findById(draft.getId())).thenReturn(Optional.of(draft));
+
     when(precioFormaPago.capa(any(), any())).thenReturn(Map.of());
     ApiException ex =
-        assertThrows(ApiException.class, () -> service.previsualizar(CASO, TIPO, request));
+        assertThrows(ApiException.class, () -> service.descargar(CASO, draft.getId()));
     assertEquals("PRECIO_REQUERIDO", ex.getCode());
-    assertTrue(guardados.isEmpty(), "sin precio no se crea borrador");
 
     when(precioFormaPago.capa(any(), any())).thenReturn(Map.of(PrecioFormaPago.PRECIO, "100000"));
-    service.previsualizar(CASO, TIPO, request);
-    when(precioFormaPago.capa(any(), any())).thenReturn(Map.of());
-    service.previsualizar(CASO, TIPO, request);
-    assertEquals(1, guardados.size(), "el borrador existente se sigue previsualizando");
+    assertTrue(service.descargar(CASO, draft.getId()).bytes().length > 0);
   }
 }

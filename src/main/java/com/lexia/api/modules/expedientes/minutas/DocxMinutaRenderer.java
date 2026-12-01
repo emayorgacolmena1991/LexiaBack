@@ -126,9 +126,14 @@ public class DocxMinutaRenderer {
 
   public byte[] renderVivienda(MinutaTemplateDescriptor descriptor, MinutaViviendaData data) {
     MinutaViviendaData safe = data == null ? new MinutaViviendaData() : data;
-    Map<String, Object> map = new LinkedHashMap<>(safe.toTemplateMap());
+    Map<String, Object> map = new LinkedHashMap<>(safe.toTemplateMap(conLetras(descriptor)));
     map.putAll(safe.secciones());
     return render(descriptor, map);
+  }
+
+  /** Solo las minutas escriben cédulas y teléfonos como «número (LETRAS)»; el contrato usa el número. */
+  static boolean conLetras(MinutaTemplateDescriptor descriptor) {
+    return descriptor.templateKind().startsWith("MINUTA_");
   }
 
   /** Bytes de la plantilla sin renderizar (con sus tags {@code {{...}}}). */
@@ -202,7 +207,8 @@ public class DocxMinutaRenderer {
   /** Valores por tag de la plantilla (canónicos y alias), tal como se renderizarían. */
   public Map<String, Object> valoresPorTag(
       MinutaTemplateDescriptor descriptor, MinutaViviendaData data) {
-    Map<String, Object> map = (data == null ? new MinutaViviendaData() : data).toTemplateMap();
+    Map<String, Object> map =
+        (data == null ? new MinutaViviendaData() : data).toTemplateMap(conLetras(descriptor));
     return MinutaTagAliases.valoresPorTag(tags(descriptor), map);
   }
 

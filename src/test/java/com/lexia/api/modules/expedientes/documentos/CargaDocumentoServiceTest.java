@@ -91,7 +91,7 @@ class CargaDocumentoServiceTest {
                 ExpedienteBorrador.loaded(
                     id, TENANT, null, "VIV_HIPOTECADA_BIESS", "DAULE", "DIGITAL_SEPARADO")));
     MockMultipartFile file =
-        new MockMultipartFile("file", "cedula.pdf", "application/pdf", new byte[] {1, 2, 3});
+        new MockMultipartFile("file", "cedula.pdf", "application/pdf", new byte[] {'%', 'P', 'D', 'F', 1});
 
     var dto = service.subir(id.toString(), file);
 

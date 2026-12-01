@@ -58,7 +58,8 @@ class PartesCierreTest {
         new InformeLegal.Datos(
             "NIP-1", PartesCierre.nombres(partes.compradores()), "T", "D", "P", "C", "G", "1,00", "N",
             "f", "f", PartesCierre.nombres(partes.vendedores()), "", "Guayaquil", "f", "", "", true, null);
-    assertTrue(InformeLegal.faltantes(datos).contains("Propietarios / deudores (compradores)"));
-    assertTrue(InformeLegal.faltantes(datos).contains("Vendedores"));
+    List<String> codigos = InformeLegal.faltantes(datos).stream().map(InformeLegal.Faltante::codigo).toList();
+    assertTrue(codigos.contains("PROPIETARIOS"));
+    assertTrue(codigos.contains("VENDEDORES"));
   }
 }

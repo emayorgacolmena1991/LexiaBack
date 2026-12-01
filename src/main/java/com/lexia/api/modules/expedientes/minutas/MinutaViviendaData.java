@@ -1068,14 +1068,19 @@ public class MinutaViviendaData {
    * "%"; un plazo solo numérico se expresa en meses porque las plantillas no llevan la unidad.
    */
   public Map<String, Object> toTemplateMap() {
+    return toTemplateMap(true);
+  }
+
+  /** {@code conLetras}: cédulas y teléfonos como «número (LETRAS)» (solo minutas). */
+  public Map<String, Object> toTemplateMap(boolean conLetras) {
     Map<String, Object> map = new LinkedHashMap<>();
     map.put("nombre_conyuge_1", blankToNodata(nombreConyuge1));
     map.put("compradores_texto", blankToNodata(compradoresTexto));
     map.put("vendedores_texto", blankToNodata(vendedoresTexto));
     map.put("nip", blankToNodata(nip));
-    map.put("cedula_conyuge_1", digitosConLetras(cedulaConyuge1));
+    map.put("cedula_conyuge_1", identidad(cedulaConyuge1, conLetras));
     map.put("nombre_conyuge_2", blankToNodata(nombreConyuge2));
-    map.put("cedula_conyuge_2", digitosConLetras(cedulaConyuge2));
+    map.put("cedula_conyuge_2", identidad(cedulaConyuge2, conLetras));
     map.put("profesion_conyuge_1", blankToNodata(profesionConyuge1));
     map.put("profesion_conyuge_2", blankToNodata(profesionConyuge2));
     map.put("fecha_nacimiento_conyuge_1", blankToNodata(fechaNacimientoConyuge1));
@@ -1111,22 +1116,22 @@ public class MinutaViviendaData {
     map.put("cuota_credito", blankToNodata(cifra("cuota_credito", cuotaCredito)));
     map.put("institucion_financiera_original", blankToNodata(institucionFinancieraOriginal));
     map.put("direccion_deudor", blankToNodata(direccionDeudor));
-    map.put("telefono_deudor", digitosConLetras(telefonoDeudor));
+    map.put("telefono_deudor", identidad(telefonoDeudor, conLetras));
     map.put("correo_deudor", blankToNodata(correoDeudor));
     map.put("ciudad_firma", blankToNodata(ciudadFirma));
     map.put("fecha_firma", blankToNodata(fechaFirma));
     map.put("apoderado_biess", blankToNodata(apoderadoBiess));
-    map.put("cedula_apoderado_biess", digitosConLetras(cedulaApoderadoBiess));
+    map.put("cedula_apoderado_biess", identidad(cedulaApoderadoBiess, conLetras));
     map.put("nombre_vendedor", blankToNodata(nombreVendedor));
-    map.put("cedula_vendedor", digitosConLetras(cedulaVendedor));
+    map.put("cedula_vendedor", identidad(cedulaVendedor, conLetras));
     map.put("fecha_nacimiento_vendedor", blankToNodata(fechaNacimientoVendedor));
     map.put("estado_civil_vendedor", blankToNodata(estadoCivilVendedor));
     map.put("nombre_conyuge_vendedor", blankToNodata(nombreConyugeVendedor));
-    map.put("cedula_conyuge_vendedor", digitosConLetras(cedulaConyugeVendedor));
+    map.put("cedula_conyuge_vendedor", identidad(cedulaConyugeVendedor, conLetras));
     map.put("profesion_vendedor", blankToNodata(profesionVendedor));
     map.put("profesion_vendedor_2", blankToNodata(profesionVendedor2));
     map.put("direccion_vendedor", blankToNodata(direccionVendedor));
-    map.put("telefono_vendedor", digitosConLetras(telefonoVendedor));
+    map.put("telefono_vendedor", identidad(telefonoVendedor, conLetras));
     map.put("correo_vendedor", blankToNodata(correoVendedor));
     map.put("clave_catastral", blankToNodata(claveCatastral));
     map.put("avaluo_inmueble", blankToNodata(cifra("avaluo_inmueble", avaluoInmueble)));
@@ -1146,8 +1151,8 @@ public class MinutaViviendaData {
     map.put(
         "representacion_sociedad_conyugal_comprador",
         blankToNodata(representacionSociedadConyugalComprador));
-    map.put("celular_vendedor", digitosConLetras(celularVendedor));
-    map.put("celular_comprador", digitosConLetras(celularComprador));
+    map.put("celular_vendedor", identidad(celularVendedor, conLetras));
+    map.put("celular_comprador", identidad(celularComprador, conLetras));
     map.put("canton_notario_adquisicion", blankToNodata(cantonNotarioAdquisicion));
     map.put("nombre_adquirente_anterior", blankToNodata(nombreAdquirenteAnterior));
     map.put("estado_civil_adquirente_anterior", blankToNodata(estadoCivilAdquirenteAnterior));
@@ -1202,6 +1207,10 @@ public class MinutaViviendaData {
    * viene leído (override desde la vista previa) no se vuelve a leer. Sin dígitos → nodata o el
    * valor tal cual.
    */
+  private static String identidad(String value, boolean conLetras) {
+    return conLetras ? digitosConLetras(value) : blankToNodata(NumeroALetras.cifraLeida(nullToEmpty(value)).orElse(nullToEmpty(value)));
+  }
+
   static String digitosConLetras(String value) {
     String t = nullToEmpty(value);
     t = NumeroALetras.cifraLeida(t).orElse(t);
@@ -1232,7 +1241,13 @@ public class MinutaViviendaData {
   }
 
   /** Letras desde la cifra para que coincidan con el número; sin cifra interpretable, lo extraído. */
+  /** Marca de la vista previa sin precio: sus letras también llevan la marca, nunca «nodata». */
+  public static final String PRECIO_PENDIENTE = "[PENDIENTE: precio de venta y forma de pago]";
+
   static String letras(String cifra, String extraidas) {
+    if (PRECIO_PENDIENTE.equals(cifra)) {
+      return cifra;
+    }
     return NumeroALetras.parsearMonto(cifra).map(NumeroALetras::montoBancario).orElse(extraidas);
   }
 

@@ -1,6 +1,8 @@
 package com.lexia.api.modules.expedientes.minutas;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
@@ -90,5 +92,41 @@ class MinutaViviendaDataCifraTest {
     assertEquals("95.000,00", mapa.get("precio_compraventa_numero"));
     assertEquals("15.000,00", mapa.get("valor_entrada_numero"));
     assertEquals("80.000,00", mapa.get("saldo_compraventa_numero"));
+  }
+
+  @Test
+  void cedulaYTelefonoConLetrasSoloSiSeAsaCon() {
+    MinutaViviendaData d = new MinutaViviendaData();
+    d.setCedulaVendedor("0954656732");
+    d.setTelefonoDeudor("0954656732");
+
+    assertEquals("0954656732", d.toTemplateMap(false).get("cedula_vendedor"));
+    assertEquals("0954656732", d.toTemplateMap(false).get("telefono_deudor"));
+    assertEquals(MinutaViviendaData.digitosConLetras("0954656732"), d.toTemplateMap().get("cedula_vendedor"));
+    assertEquals(MinutaViviendaData.digitosConLetras("0954656732"), d.toTemplateMap(true).get("telefono_deudor"));
+  }
+
+  @Test
+  void contratoMutuoNoUsaLetrasParaIdentidad() {
+    var mutuo = new MinutaTemplateCatalog().require(MinutaTemplateCatalog.PRODUCT_SUSTITUCION_HIPOTECA, "CONTRATO_MUTUO");
+    var minuta = new MinutaTemplateCatalog().require(MinutaTemplateCatalog.PRODUCT_VIV_TERMINADA_PREF, "MINUTA_COMPRAVENTA");
+    assertFalse(DocxMinutaRenderer.conLetras(mutuo));
+    assertTrue(DocxMinutaRenderer.conLetras(minuta));
+  }
+
+  @Test
+  void precioPendienteSeVeEnNumeroYEnLetrasNuncaNodata() {
+    MinutaViviendaData d = new MinutaViviendaData();
+    d.setPrecioCompraventaNumero(MinutaViviendaData.PRECIO_PENDIENTE);
+    d.setValorEntradaNumero(MinutaViviendaData.PRECIO_PENDIENTE);
+    d.setSaldoCompraventaNumero(MinutaViviendaData.PRECIO_PENDIENTE);
+
+    var mapa = d.toTemplateMap();
+    for (String tag : new String[] {
+        "precio_compraventa_numero", "precio_compraventa_letras",
+        "valor_entrada_numero", "valor_entrada_letras",
+        "saldo_compraventa_numero", "saldo_compraventa_letras"}) {
+      assertEquals(MinutaViviendaData.PRECIO_PENDIENTE, mapa.get(tag), tag);
+    }
   }
 }

@@ -70,6 +70,10 @@ class MinutaTerceroTest {
         .thenReturn(detalle(INDIVIDUAL, "CEDULA", "PAPELETA", LegalDocument.TIPO_SOPORTE_INGRESOS));
     when(productos.detalle(eq("SUSTITUCION_HIPOTECA"), any()))
         .thenReturn(detalle("SUSTITUCION_HIPOTECA", "CEDULA", "PAPELETA"));
+    when(caseDocs.subir(any(), any(), any(), any(), any(), any()))
+        .thenReturn(
+            new CargaDocumentoDtos.DocumentoCargadoDTO(
+                "DOC-1", "minuta.pdf", "5", null, null, null, null, null, null, null, null));
   }
 
   @AfterEach

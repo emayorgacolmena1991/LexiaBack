@@ -131,9 +131,15 @@ class ExpedienteVariablesServiceTest {
     assertTrue(campos.contains("monto_prestamo"));
     assertTrue(campos.contains("tasa_interes_inicial"));
     assertTrue(campos.contains("plazo_credito"));
-    assertTrue(campos.contains("cuota_credito"));
+    assertFalse(campos.contains("cuota_credito"));
     assertTrue(campos.contains("apoderado_biess"));
     assertTrue(campos.contains("monto_prestamo_letras"));
+  }
+
+  @Test
+  void overridesGuardadosConAliasSeLeenComoCanonico() {
+    Map<String, String> leidos = service.leerOverrides("{\"nombre_comprador\":\"Ana\"}");
+    assertEquals(Map.of("nombre_conyuge_1", "Ana"), leidos);
   }
 
   @Test
@@ -169,7 +175,7 @@ class ExpedienteVariablesServiceTest {
 
     assertEquals("6.5", out.get("tasa_interes_inicial"));
     assertEquals("85000", out.get("monto_prestamo"), "alias → canónico");
-    assertEquals("450.5", out.get("cuota_credito"), "campo BIESS siempre permitido");
+    assertFalse(out.containsKey("cuota_credito"), "cuota fuera del formulario");
     assertFalse(out.containsKey("campo_inventado"));
   }
 
