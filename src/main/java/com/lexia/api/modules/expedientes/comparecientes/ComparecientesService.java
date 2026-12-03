@@ -5,6 +5,7 @@ import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.comparecientes.RolCompareciente.Parte;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoService;
+import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.DocumentoOcrResultadoDTO;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoService.ContextoExpediente;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.DatosExtraidos;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Persona;
@@ -14,11 +15,16 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -196,7 +202,45 @@ public class ComparecientesService {
     carga.listarDocumentos(idExpediente).forEach(d -> documentos.add(d.idDocumento()));
     int creados = crearDesdeIa(ctx, idExpediente, Parte.COMPRADORA, datos.compradores(), documentos);
     creados += crearDesdeIa(ctx, idExpediente, Parte.VENDEDORA, datos.vendedores(), documentos);
+    ligarPorCedula(
+            filas(ctx.tenantId(), ctx.expedienteId()),
+            carga.listarOcrResultados(idExpediente),
+            carga.comparecientesPorDocumento(idExpediente))
+        .forEach((docId, compId) -> carga.ligarCompareciente(idExpediente, docId, compId));
     LOG.info("comparecientes: IA creó={} expediente={}", creados, ctx.expedienteId());
+  }
+
+  private static final Pattern CEDULA_EN_TEXTO = Pattern.compile("\\b\\d{10}\\b");
+  private static final Set<String> TIPOS_CON_CEDULA = Set.of("CEDULA", "PAPELETA");
+
+  /**
+   * Liga cédula y papeleta al compareciente cuyo número aparece en el texto OCR del documento.
+   * Si la cédula coincide con más de un compareciente, no liga (ambiguo). Los ya ligados no cambian.
+   */
+  static Map<String, UUID> ligarPorCedula(
+      List<Compareciente> comparecientes,
+      List<DocumentoOcrResultadoDTO> docs,
+      Map<String, UUID> yaLigados) {
+    Map<String, UUID> out = new LinkedHashMap<>();
+    for (DocumentoOcrResultadoDTO d : docs) {
+      if (d == null || !TIPOS_CON_CEDULA.contains(d.tipoDocumento()) || yaLigados.containsKey(d.idDocumento())
+          || d.textoOcr() == null) {
+        continue;
+      }
+      Set<String> cedulas = new HashSet<>();
+      Matcher m = CEDULA_EN_TEXTO.matcher(d.textoOcr());
+      while (m.find()) {
+        cedulas.add(m.group());
+      }
+      List<Compareciente> coinciden =
+          comparecientes.stream()
+              .filter(c -> c.getIdentificacion() != null && cedulas.contains(c.getIdentificacion()))
+              .toList();
+      if (coinciden.size() == 1) {
+        out.put(d.idDocumento(), coinciden.get(0).getId());
+      }
+    }
+    return out;
   }
 
   private int crearDesdeIa(

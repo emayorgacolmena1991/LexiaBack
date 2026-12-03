@@ -152,14 +152,23 @@ public class VigenciaDocumentoService {
     if (venc != null) {
       return porFecha(doc, tipo, venc, 0, hoy);
     }
-    // O calcular desde emisión + maxValidityDays
-    if (maxDias > 0) {
+    // O calcular desde emisión + maxValidityDays (o el plazo por defecto del tipo)
+    int dias = maxDias > 0 ? maxDias : diasPorDefecto(tipo);
+    if (dias > 0) {
       Fecha emision = fechaCampo(extraido, "fechaEmision");
       if (emision != null) {
-        return porFecha(doc, tipo, emision, maxDias, hoy);
+        return porFecha(doc, tipo, emision, dias, hoy);
       }
     }
     return sinFecha(doc, tipo);
+  }
+
+  /** Plazo desde emisión cuando el documento no trae vencimiento y el requisito no fija días. */
+  static int diasPorDefecto(String tipo) {
+    return switch (tipo == null ? "" : tipo) {
+      case "HISTORIA_DOMINIO", "AVALUO" -> 60;
+      default -> 0;
+    };
   }
 
   /** Sin fecha, fecha ambigua o vencimiento = fecha + {@code dias}. */

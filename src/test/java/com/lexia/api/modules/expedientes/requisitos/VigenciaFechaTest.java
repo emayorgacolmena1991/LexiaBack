@@ -47,6 +47,14 @@ class VigenciaFechaTest {
   }
 
   @Test
+  void chdYAvaluoVencenA60DiasDeEmisionPorDefecto() {
+    assertEquals(60, VigenciaDocumentoService.diasPorDefecto("HISTORIA_DOMINIO"));
+    assertEquals(60, VigenciaDocumentoService.diasPorDefecto("AVALUO"));
+    assertEquals(0, VigenciaDocumentoService.diasPorDefecto("CEDULA"));
+    assertEquals(0, VigenciaDocumentoService.diasPorDefecto(null));
+  }
+
+  @Test
   void fechaImposibleOTextoSinFecha() {
     assertNull(VigenciaDocumentoService.leerFecha("31/02/2024"));
     assertNull(VigenciaDocumentoService.leerFecha("sin fecha"));
