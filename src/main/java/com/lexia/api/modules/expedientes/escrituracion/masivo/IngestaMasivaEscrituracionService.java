@@ -984,7 +984,7 @@ public class IngestaMasivaEscrituracionService {
       }
       fila.clientRowId = itemId;
       fila.expedienteId = expedienteId;
-      if (!encolarProcesarIa(lote, fila, principal)) {
+      if (!encolarProcesarIa(lote, fila, principal.tenantId(), principal.userId())) {
         LOG.info("skip item={} motivo=jobIaYaEnCola", itemId);
         continue;
       }
@@ -1587,20 +1587,43 @@ public class IngestaMasivaEscrituracionService {
     LOG.info("job PROCESAR_DOCUMENTO lote={} item={} doc={}", payload.loteId(), payload.itemId(), payload.docId());
   }
 
-  private boolean encolarProcesarIa(Lote lote, Fila fila, AuthPrincipal principal) {
+  /**
+   * Encadena (paso 11): al cerrar el OCR del último documento de la fila, encola su IA sin esperar a
+   * process-ia. Si falla, el OCR ya quedó bien: se registra en WARN y el usuario puede lanzar IA a mano.
+   */
+  private void encolarIaAlCerrarOcr(UUID loteId, UUID tenantId, UUID userId, String itemId) {
+    try {
+      Lote lote = cargar(tenantId, loteId, itemId);
+      if (lote == null || lote.filas.isEmpty()) {
+        return;
+      }
+      Fila fila = lote.filas.get(0);
+      if (motivoSkipIa(fila, fila.expedienteId) != null) {
+        return;
+      }
+      if (encolarProcesarIa(lote, fila, tenantId, userId)) {
+        actualizarContadoresLote(loteId, tenantId, "IA");
+        emitirLoteActualizado(tenantId, loteId);
+      }
+    } catch (RuntimeException ex) {
+      LOG.warn("encadenar IA lote={} item={} no encolada: {}", loteId, itemId, mensaje(ex));
+    }
+  }
+
+  private boolean encolarProcesarIa(Lote lote, Fila fila, UUID tenantId, UUID userId) {
     ProcesarIaExpediente payload =
         new ProcesarIaExpediente(
             lote.id,
             fila.clientRowId,
             fila.expedienteId,
-            principal.tenantId(),
-            principal.userId(),
+            tenantId,
+            userId,
             fila.expedienteId.toString());
     String idempotencyKey = "ingesta-ia:" + lote.id + ":" + fila.clientRowId;
     try {
       boolean nuevo =
           jobs.encolarIaExpediente(
-              principal.tenantId(), objectMapper.writeValueAsString(payload), workerId, idempotencyKey);
+              tenantId, objectMapper.writeValueAsString(payload), workerId, idempotencyKey);
       if (nuevo) {
         LOG.info("job PROCESAR_IA_EXPEDIENTE lote={} item={}", payload.loteId(), payload.itemId());
       }
@@ -1675,6 +1698,7 @@ public class IngestaMasivaEscrituracionService {
               null,
               confianza));
       boolean[] bloqueada = new boolean[1];
+      boolean[] cerroOcr = new boolean[1];
       if (fila != null && lote != null) {
         // Misma resolución de requisitos que wizard y EJD.V1 (producto + cantón + condiciones).
         List<String> faltantes = documentosFaltantes(tenantId, fila);
@@ -1701,6 +1725,7 @@ public class IngestaMasivaEscrituracionService {
                     marcarExpedienteBloqueado(actual);
                   } else if (esUltimoArchivo(actual)) {
                     actual.cerrarOcr(faltantes);
+                    cerroOcr[0] = true;
                   }
                   return true;
                 });
@@ -1709,6 +1734,9 @@ public class IngestaMasivaEscrituracionService {
           return;
         }
         actualizarContadoresLote(loteId, tenantId, lote.fase);
+        if (cerroOcr[0] && !bloqueada[0]) {
+          encolarIaAlCerrarOcr(loteId, tenantId, payload.userId(), payload.itemId());
+        }
       }
       if (bloqueada[0]) {
         emitirItemError(loteId, payload.itemId(), MSG_EXPEDIENTE_BLOQUEADO);

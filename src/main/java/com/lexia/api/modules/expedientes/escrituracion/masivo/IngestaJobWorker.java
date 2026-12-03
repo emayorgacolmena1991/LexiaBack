@@ -22,6 +22,7 @@ import java.util.function.Consumer;
 import io.micrometer.core.instrument.Metrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -46,17 +47,23 @@ public class IngestaJobWorker {
   private final long timeoutIaSegundos;
   private final int maxIntentos;
   private final int hilos;
+  /** Pool de IA separado del de documentos (paso 11). */
+  private final ExecutorService executorIa;
+  private final int hilosIa;
 
   /** Solo se reclama con hilo libre: un job en cola gastaría su timeout sin haber empezado. */
   private final Semaphore capacidad;
+  private final Semaphore capacidadIa;
 
   public IngestaJobWorker(
       JobRepository jobs,
       IngestaMasivaEscrituracionService ingesta,
       LexiaJobsAlertasService jobsAlertas,
       ObjectMapper objectMapper,
-      ExecutorService ingestaWorkerExecutor,
+      @Qualifier("ingestaWorkerExecutor") ExecutorService ingestaWorkerExecutor,
       int ingestaWorkerHilos,
+      @Qualifier("ingestaIaExecutor") ExecutorService ingestaIaExecutor,
+      @Value("${lexia.ingesta.worker.hilos-ia:2}") int ingestaIaHilos,
       @Value("${lexia.ingesta.worker.timeout-documento-s:300}") long timeoutDocumentoSegundos,
       @Value("${lexia.ingesta.worker.timeout-ia-s:360}") long timeoutIaSegundos,
       @Value("${lexia.ingesta.worker.max-intentos:3}") int maxIntentos) {
@@ -67,25 +74,36 @@ public class IngestaJobWorker {
     this.executor = ingestaWorkerExecutor;
     this.hilos = ingestaWorkerHilos;
     this.capacidad = new Semaphore(ingestaWorkerHilos);
+    this.executorIa = ingestaIaExecutor;
+    this.hilosIa = IngestaWorkerExecutorConfig.acotarHilos(ingestaIaHilos);
+    this.capacidadIa = new Semaphore(this.hilosIa);
     this.timeoutDocumentoSegundos = Math.max(1, timeoutDocumentoSegundos);
     this.timeoutIaSegundos = Math.max(1, timeoutIaSegundos);
     this.maxIntentos = Math.max(1, maxIntentos);
   }
 
-  /** Reclama jobs mientras haya hilos libres y cola; antes era uno por tick. */
+  /**
+   * Reclama jobs mientras haya hilos libres y cola en cada pool. Documentos e IA van por separado:
+   * antes la IA solo corría cuando no quedaba ningún OCR en cola.
+   */
   @Scheduled(fixedDelay = 2000)
   public void poll() {
     LOG.debug("ingesta poll tick");
-    for (int i = 0; i < hilos; i++) {
-      if (!capacidad.tryAcquire()) {
+    drenar(capacidad, hilos, this::reclamarDocumento);
+    drenar(capacidadIa, hilosIa, this::reclamarIa);
+  }
+
+  private static void drenar(Semaphore libres, int total, BooleanSupplier reclamar) {
+    for (int i = 0; i < total; i++) {
+      if (!libres.tryAcquire()) {
         return;
       }
       boolean lanzado = false;
       try {
-        lanzado = reclamarYLanzar();
+        lanzado = reclamar.getAsBoolean();
       } finally {
         if (!lanzado) {
-          capacidad.release();
+          libres.release();
         }
       }
       if (!lanzado) {
@@ -116,28 +134,37 @@ public class IngestaJobWorker {
     }
   }
 
-  private boolean reclamarYLanzar() {
+  private boolean reclamarDocumento() {
     Optional<JobRow> documento =
         jobs.reclamar(
             "PROCESAR_DOCUMENTO",
             ingesta.workerId(),
             timeoutDocumentoSegundos + MARGEN_LOCK_SEGUNDOS);
-    if (documento.isPresent()) {
-      JobRow job = documento.get();
-      ejecutarConTimeout(
-          job, "DOCUMENTO", timeoutDocumentoSegundos, cancelado -> ejecutarDocumento(job, cancelado));
-      return true;
+    if (documento.isEmpty()) {
+      return false;
     }
+    JobRow job = documento.get();
+    ejecutarConTimeout(
+        job,
+        "DOCUMENTO",
+        timeoutDocumentoSegundos,
+        cancelado -> ejecutarDocumento(job, cancelado),
+        executor,
+        capacidad);
+    return true;
+  }
+
+  private boolean reclamarIa() {
     Optional<JobRow> ia =
         jobs.reclamar(
             "PROCESAR_IA_EXPEDIENTE", ingesta.workerId(), timeoutIaSegundos + MARGEN_LOCK_SEGUNDOS);
-    LOG.debug("ingesta poll documento=false ia={}", ia.isPresent());
-    if (ia.isPresent()) {
-      JobRow job = ia.get();
-      ejecutarConTimeout(job, "IA", timeoutIaSegundos, cancelado -> ejecutarIa(job, cancelado));
-      return true;
+    if (ia.isEmpty()) {
+      return false;
     }
-    return false;
+    JobRow job = ia.get();
+    ejecutarConTimeout(
+        job, "IA", timeoutIaSegundos, cancelado -> ejecutarIa(job, cancelado), executorIa, capacidadIa);
+    return true;
   }
 
   /**
@@ -146,11 +173,16 @@ public class IngestaJobWorker {
    * dispara en el hilo único del JDK, que no debe bloquearse con BD.
    */
   private void ejecutarConTimeout(
-      JobRow job, String tipo, long timeoutSegundos, Consumer<BooleanSupplier> tarea) {
+      JobRow job,
+      String tipo,
+      long timeoutSegundos,
+      Consumer<BooleanSupplier> tarea,
+      ExecutorService pool,
+      Semaphore libres) {
     AtomicBoolean cancelado = new AtomicBoolean();
     FutureTask<Void> ejecucion = new FutureTask<>(() -> tarea.accept(cancelado::get), null);
     long inicio = System.nanoTime();
-    CompletableFuture.runAsync(ejecucion, executor)
+    CompletableFuture.runAsync(ejecucion, pool)
         .orTimeout(timeoutSegundos, TimeUnit.SECONDS)
         .exceptionally(
             ex -> {
@@ -158,11 +190,17 @@ public class IngestaJobWorker {
               ejecucion.cancel(true);
               return null;
             })
-        .thenRunAsync(() -> cerrarJob(job, tipo, timeoutSegundos, ejecucion, inicio), executor);
+        .thenRunAsync(
+            () -> cerrarJob(job, tipo, timeoutSegundos, ejecucion, inicio, libres), pool);
   }
 
   private void cerrarJob(
-      JobRow job, String tipo, long timeoutSegundos, FutureTask<Void> ejecucion, long inicio) {
+      JobRow job,
+      String tipo,
+      long timeoutSegundos,
+      FutureTask<Void> ejecucion,
+      long inicio,
+      Semaphore libres) {
     String resultado = "error";
     try {
       ejecucion.get();
@@ -184,7 +222,7 @@ public class IngestaJobWorker {
       LOG.error("worker ERROR job={} tipo={}", job.id(), tipo, ex);
       fallar(job, toRuntime(ex));
     } finally {
-      capacidad.release();
+      libres.release();
       // P0: duración real por tipo y resultado (ok | timeout | terminal | error).
       Metrics.timer("lexia.jobs.duracion", "worker", "ingesta", "tipo", tipo, "resultado", resultado)
           .record(System.nanoTime() - inicio, TimeUnit.NANOSECONDS);
@@ -194,6 +232,11 @@ public class IngestaJobWorker {
   /** Hilos ocupados ahora (métrica lexia.worker.hilos.ocupados). */
   public int hilosOcupados() {
     return hilos - capacidad.availablePermits();
+  }
+
+  /** Hilos de IA ocupados (pool propio, paso 11). */
+  public int hilosIaOcupados() {
+    return hilosIa - capacidadIa.availablePermits();
   }
 
   private void ejecutarDocumento(JobRow job, BooleanSupplier cancelado) {

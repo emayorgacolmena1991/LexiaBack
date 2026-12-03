@@ -45,6 +45,8 @@ class IngestaJobWorkerTest {
             new ObjectMapper(),
             executor,
             IngestaWorkerExecutorConfig.HILOS_DEFAULT,
+            executor,
+            2,
             300,
             360,
             3);

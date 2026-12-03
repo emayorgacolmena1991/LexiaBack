@@ -1189,6 +1189,19 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
             });
   }
 
+  /**
+   * System prompt como bloque con {@code cache_control}: el prompt del producto más REGLAS_SALIDA es
+   * idéntico entre expedientes del mismo producto, así que Anthropic lo reutiliza (paso 11).
+   */
+  static ArrayNode sistemaConCache(ObjectMapper om, String texto) {
+    ArrayNode system = om.createArrayNode();
+    ObjectNode bloque = system.addObject();
+    bloque.put("type", "text");
+    bloque.put("text", texto);
+    bloque.putObject("cache_control").put("type", "ephemeral");
+    return system;
+  }
+
   private String construirBodyExpedienteCompleto(String modelo, String systemPrompt, String texto)
       throws IOException {
     ObjectNode schema = objectMapper.createObjectNode();
@@ -1202,7 +1215,7 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
     ObjectNode body = objectMapper.createObjectNode();
     body.put("model", modelo);
     body.put("max_tokens", MAX_TOKENS_EXPEDIENTE);
-    body.put("system", systemPrompt);
+    body.set("system", sistemaConCache(objectMapper, systemPrompt));
 
     ObjectNode tool = body.putArray("tools").addObject();
     tool.put("name", EXPEDIENTE_TOOL_NAME);

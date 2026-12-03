@@ -38,4 +38,22 @@ public class IngestaWorkerExecutorConfig {
     new ExecutorServiceMetrics(pool, "ingesta-worker", Tags.empty()).bindTo(Metrics.globalRegistry);
     return pool;
   }
+
+  /**
+   * Pool propio para PROCESAR_IA_EXPEDIENTE (paso 11): la IA no espera a que terminen los OCR y el
+   * límite de llamadas al LLM se controla aparte.
+   */
+  @Bean(destroyMethod = "shutdown")
+  public ExecutorService ingestaIaExecutor(@Value("${lexia.ingesta.worker.hilos-ia:2}") int hilosIa) {
+    ExecutorService pool =
+        Executors.newFixedThreadPool(
+            acotarHilos(hilosIa),
+            r -> {
+              Thread t = new Thread(r, "ingesta-ia");
+              t.setDaemon(true);
+              return t;
+            });
+    new ExecutorServiceMetrics(pool, "ingesta-ia", Tags.empty()).bindTo(Metrics.globalRegistry);
+    return pool;
+  }
 }
