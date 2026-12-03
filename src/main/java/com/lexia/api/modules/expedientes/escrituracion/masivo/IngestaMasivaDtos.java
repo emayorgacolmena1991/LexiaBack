@@ -66,7 +66,8 @@ public final class IngestaMasivaDtos {
       long procesoDuracionMs,
       String iaErrorCodigo,
       String iaMensajeUsuario,
-      List<String> faltantes) {}
+      List<String> faltantes,
+      int progreso) {}
 
   public record ResumenLote(
       UUID batchId,
@@ -120,7 +121,8 @@ public final class IngestaMasivaDtos {
       String observacion,
       String estado,
       String iaEstado,
-      OffsetDateTime ultimaActualizacion) {}
+      OffsetDateTime ultimaActualizacion,
+      int progreso) {}
 
   public record OverrideRequest(@JsonAlias("justificacion") String motivo) {}
 

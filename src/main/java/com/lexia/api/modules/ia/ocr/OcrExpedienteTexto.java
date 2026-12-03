@@ -81,7 +81,7 @@ public final class OcrExpedienteTexto {
         sb.append(" nombre=\"").append(xml(doc.nombre().trim())).append("\"");
       }
       sb.append(">\n");
-      sb.append(doc.texto().trim());
+      sb.append(RecorteEscritura.aplicarA(doc.tipo(), doc.texto().trim()));
       sb.append("\n</documento>\n");
     }
     if (n == 0) {

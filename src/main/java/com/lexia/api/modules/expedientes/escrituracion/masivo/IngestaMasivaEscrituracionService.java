@@ -122,6 +122,8 @@ public class IngestaMasivaEscrituracionService {
   private final IngestaLoteNotificacionService loteNotificaciones;
   private final AuditEventRepository auditEvents;
   private final ComparecientesService comparecientes;
+  /** Al cerrar el OCR de una fila se encola su IA (lexia.ingesta.encadenar-ia). */
+  private final boolean encadenarIa;
 
   /** Cada job lo corre la instancia que lo encoló: los archivos están en su disco local. */
   @Value("${lexia.worker.id}")
@@ -146,7 +148,10 @@ public class IngestaMasivaEscrituracionService {
       BatchEventPublisherService ssePublisher,
       IngestaLoteNotificacionService loteNotificaciones,
       AuditEventRepository auditEvents,
-      ComparecientesService comparecientes) {
+      ComparecientesService comparecientes,
+      @org.springframework.beans.factory.annotation.Value("${lexia.ingesta.encadenar-ia:true}")
+          boolean encadenarIa) {
+    this.encadenarIa = encadenarIa;
     this.auditEvents = auditEvents;
     this.comparecientes = comparecientes;
     this.carga = carga;
@@ -939,7 +944,8 @@ public class IngestaMasivaEscrituracionService {
                   obs,
                   first.ocrEstado,
                   first.iaEstado,
-                  ultimaActualizacion(filas));
+                  ultimaActualizacion(filas),
+                  progresoDe(first.ocrEstado, first.iaEstado));
             })
         .sorted(
             Comparator.comparing(
@@ -1606,8 +1612,39 @@ public class IngestaMasivaEscrituracionService {
         emitirLoteActualizado(tenantId, loteId);
       }
     } catch (RuntimeException ex) {
-      LOG.warn("encadenar IA lote={} item={} no encolada: {}", loteId, itemId, mensaje(ex));
+      // El OCR ya está cerrado: solo se avisa en el item para reintentar, sin marcarlo como fallido.
+      LOG.error("encadenar IA lote={} item={} no encolada; el OCR queda completado", loteId, itemId, ex);
+      try {
+        if (mutarFila(
+            loteId,
+            tenantId,
+            itemId,
+            actual -> {
+              marcarIaNoEncolada(actual);
+              return true;
+            })) {
+          emitirLoteActualizado(tenantId, loteId);
+        }
+      } catch (RuntimeException avisoEx) {
+        LOG.error("no se pudo avisar IA no encolada lote={} item={}", loteId, itemId, avisoEx);
+      }
     }
+  }
+
+  static final String MSG_IA_NO_ENCOLADA = "IA no encolada: reintentar";
+
+  /** Solo el mensaje visible: el estado del OCR y de la IA no cambian. */
+  static void marcarIaNoEncolada(Fila fila) {
+    fila.iaMensajeUsuario = MSG_IA_NO_ENCOLADA;
+  }
+
+  /** Lectura de pruebas: estado del OCR y mensaje visible de la IA. */
+  static String estadoOcrDe(Fila fila) {
+    return fila.ocrEstado;
+  }
+
+  static String mensajeIaDe(Fila fila) {
+    return fila.iaMensajeUsuario;
   }
 
   private boolean encolarProcesarIa(Lote lote, Fila fila, UUID tenantId, UUID userId) {
@@ -1734,7 +1771,7 @@ public class IngestaMasivaEscrituracionService {
           return;
         }
         actualizarContadoresLote(loteId, tenantId, lote.fase);
-        if (cerroOcr[0] && !bloqueada[0]) {
+        if (encadenarIa && cerroOcr[0] && !bloqueada[0]) {
           encolarIaAlCerrarOcr(loteId, tenantId, payload.userId(), payload.itemId());
         }
       }
@@ -2918,7 +2955,7 @@ public class IngestaMasivaEscrituracionService {
     }
   }
 
-  private static final class Fila {
+  static final class Fila {
     private String clientRowId;
     private String productCode;
     private String canton;
@@ -2944,7 +2981,7 @@ public class IngestaMasivaEscrituracionService {
     /** Requisitos obligatorios del producto y cantón que aún no tienen documento. */
     private List<String> faltantes = new ArrayList<>();
 
-    private Fila() {
+    Fila() {
       this.clientRowId = null;
       this.productCode = null;
       this.canton = null;
@@ -3039,8 +3076,29 @@ public class IngestaMasivaEscrituracionService {
           duracionMs,
           iaErrorCodigo,
           iaMensajeUsuario,
-          faltantes == null ? List.of() : List.copyOf(faltantes));
+          faltantes == null ? List.of() : List.copyOf(faltantes),
+          progresoDe(ocrEstado, iaEstado));
     }
+  }
+
+  /**
+   * Avance del expediente 0–100 para la barra de la UI: OCR hasta el 50 %, cotejo IA hasta el 100 %.
+   * Solo lectura: no cambia estados.
+   */
+  static int progresoDe(String ocrEstado, String iaEstado) {
+    if ("COMPLETADO".equals(iaEstado) || "OK".equals(iaEstado)) {
+      return 100;
+    }
+    if ("EN_PROCESO".equals(iaEstado)) {
+      return 75;
+    }
+    if ("COMPLETADO".equals(ocrEstado) || "LISTO".equals(ocrEstado)) {
+      return 50;
+    }
+    if ("PROCESANDO".equals(ocrEstado)) {
+      return 25;
+    }
+    return 0;
   }
 
   private static final class Archivo {
