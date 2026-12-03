@@ -262,6 +262,17 @@ public class LegalDocument implements Persistable<UUID> {
    */
   public void registrarClasificacionAuto(
       String tipo, BigDecimal confianza, String modelo, String estado, boolean asignar) {
+    registrarClasificacionAuto(tipo, confianza, modelo, estado, asignar, null);
+  }
+
+  /** La descripción solo se guarda si el documento queda como OTRO. */
+  public void registrarClasificacionAuto(
+      String tipo,
+      BigDecimal confianza,
+      String modelo,
+      String estado,
+      boolean asignar,
+      String descripcion) {
     Instant now = Instant.now();
     this.tipoSugerido = tipo;
     this.clasificacionConfianza = confianza;
@@ -271,6 +282,7 @@ public class LegalDocument implements Persistable<UUID> {
     if (asignar && !tipoFijadoPorUsuario()) {
       this.docType = tipo;
       this.clasificacionOrigen = ORIGEN_AUTO;
+      this.descripcionTipo = TIPO_OTRO.equals(tipo) ? descripcion : null;
     }
     this.updatedAt = now;
   }

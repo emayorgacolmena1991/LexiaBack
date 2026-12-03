@@ -23,7 +23,13 @@ public interface AnalisisDocumentoService {
   }
 
   /** @param confianza 0-1 según el modelo; {@code modelo} identifica qué modelo clasificó. */
-  record ClasificacionDocumento(String tipo, double confianza, String modelo) {}
+  /** {@code descripcion}: solo si el tipo es OTRO (texto corto del documento); si no, null. */
+  record ClasificacionDocumento(String tipo, double confianza, String modelo, String descripcion) {
+
+    public ClasificacionDocumento(String tipo, double confianza, String modelo) {
+      this(tipo, confianza, modelo, null);
+    }
+  }
 
   /**
    * Condiciones del caso a partir del OCR del expediente ({@code <documento id tipo>}). Salida

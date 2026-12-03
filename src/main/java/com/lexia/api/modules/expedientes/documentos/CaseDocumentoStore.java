@@ -304,9 +304,10 @@ public class CaseDocumentoStore {
       java.math.BigDecimal confianza,
       String modelo,
       String estado,
-      boolean asignar) {
+      boolean asignar,
+      String descripcion) {
     LegalDocument doc = requireDoc(ctx, fileId);
-    doc.registrarClasificacionAuto(tipo, confianza, modelo, estado, asignar);
+    doc.registrarClasificacionAuto(tipo, confianza, modelo, estado, asignar, descripcion);
     documents.save(doc);
     if (asignar && LegalDocument.ORIGEN_AUTO.equals(doc.getClasificacionOrigen())) {
       registrarMemoriaAuto(ctx, doc, null);

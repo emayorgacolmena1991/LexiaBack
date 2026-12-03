@@ -82,7 +82,8 @@ public class ClasificacionDocumentoService {
   private interface Destino {
     ClasificacionActual actual();
 
-    String aplicar(String tipo, BigDecimal confianza, String modelo, String estado, boolean asignar);
+    String aplicar(
+        String tipo, BigDecimal confianza, String modelo, String estado, boolean asignar, String descripcion);
 
     void error();
   }
@@ -102,9 +103,14 @@ public class ClasificacionDocumentoService {
 
         @Override
         public String aplicar(
-            String tipo, BigDecimal confianza, String modelo, String estado, boolean asignar) {
+            String tipo,
+            BigDecimal confianza,
+            String modelo,
+            String estado,
+            boolean asignar,
+            String descripcion) {
           return caseDocs.aplicarClasificacion(
-              ctx, idDocumento, tipo, confianza, modelo, estado, asignar);
+              ctx, idDocumento, tipo, confianza, modelo, estado, asignar, descripcion);
         }
 
         @Override
@@ -126,7 +132,13 @@ public class ClasificacionDocumentoService {
 
       @Override
       public String aplicar(
-          String tipo, BigDecimal confianza, String modelo, String estado, boolean asignar) {
+          String tipo,
+          BigDecimal confianza,
+          String modelo,
+          String estado,
+          boolean asignar,
+          String descripcion) {
+        // El borrador no guarda la descripción de OTRO todavía: pendiente (ver DECISIONES.md).
         return carga.aplicarClasificacionBorrador(
             idExpediente, idDocumento, tipo, confianza, modelo, estado, asignar);
       }
@@ -142,12 +154,17 @@ public class ClasificacionDocumentoService {
    * Lo que propone el LLM, sin escribir nada. {@code estado}: OK, ERROR (el LLM falló) u OMITIDO
    * (escaneado, sin catálogo, sin texto, documento inexistente).
    */
-  public record Deteccion(String estado, String tipo, BigDecimal confianza, String modelo) {
+  public record Deteccion(
+      String estado, String tipo, BigDecimal confianza, String modelo, String descripcion) {
 
     public static final String OK = "OK";
     public static final String ERROR = "ERROR";
     public static final String OMITIDO = "OMITIDO";
-    public static final Deteccion OMITIDA = new Deteccion(OMITIDO, null, null, null);
+    public static final Deteccion OMITIDA = new Deteccion(OMITIDO, null, null, null, null);
+
+    public Deteccion(String estado, String tipo, BigDecimal confianza, String modelo) {
+      this(estado, tipo, confianza, modelo, null);
+    }
 
     public boolean ok() {
       return OK.equals(estado);
@@ -231,13 +248,15 @@ public class ClasificacionDocumentoService {
           "Clasificación falló doc={}: {}; queda en ERROR para clasificación manual",
           idDocumento,
           e.getClass().getSimpleName());
-      return new Deteccion(Deteccion.ERROR, null, null, null);
+      return new Deteccion(Deteccion.ERROR, null, null, null, null);
     }
+    String tipo = normalizar(respuesta.tipo(), tipos, catalogo.porEtiqueta());
     return new Deteccion(
         Deteccion.OK,
-        normalizar(respuesta.tipo(), tipos, catalogo.porEtiqueta()),
+        tipo,
         confianza(respuesta.confianza()),
-        respuesta.modelo());
+        respuesta.modelo(),
+        OTRO.equals(tipo) ? recortarDescripcion(respuesta.descripcion()) : null);
   }
 
   private Resultado registrar(
@@ -264,7 +283,8 @@ public class ClasificacionDocumentoService {
       asignar = supera;
       estado = supera ? LegalDocument.ESTADO_CLASIFICADO : LegalDocument.ESTADO_POR_REVISAR;
     }
-    String vigente = destino.aplicar(tipo, confianza, deteccion.modelo(), estado, asignar);
+    String vigente =
+        destino.aplicar(tipo, confianza, deteccion.modelo(), estado, asignar, deteccion.descripcion());
     boolean asignado = asignar && tipo.equals(vigente);
     LOG.info(
         "Clasificación doc={} modo={} tipo={} confianza={} estado={} asignado={}",
@@ -318,6 +338,20 @@ public class ClasificacionDocumentoService {
   static BigDecimal confianza(double valor) {
     double acotada = Double.isNaN(valor) ? 0 : Math.max(0, Math.min(1, valor));
     return BigDecimal.valueOf(acotada).setScale(3, RoundingMode.HALF_UP);
+  }
+
+  /** Texto libre del LLM para OTRO: sin espacios dobles, máximo lo que admite la columna. */
+  static String recortarDescripcion(String texto) {
+    if (texto == null) {
+      return null;
+    }
+    String limpio = texto.trim().replaceAll("\\s+", " ");
+    if (limpio.isEmpty()) {
+      return null;
+    }
+    return limpio.length() <= LegalDocument.MAX_DESCRIPCION_OTRO
+        ? limpio
+        : limpio.substring(0, LegalDocument.MAX_DESCRIPCION_OTRO);
   }
 
   static String recortar(String texto) {
