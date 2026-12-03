@@ -34,7 +34,9 @@ public final class OcrFlujoDtos {
       String mensaje,
       Double confianza,
       String textoExtraido,
-      String estado) {}
+      String estado,
+      String sugerenciaTipo,
+      Double sugerenciaConfianza) {}
 
   /**
    * {@code documentId}/{@code versionNo}/{@code ocrOk} se suman a los campos que ya lee el wizard.

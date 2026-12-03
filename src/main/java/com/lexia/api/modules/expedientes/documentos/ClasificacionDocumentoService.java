@@ -138,9 +138,8 @@ public class ClasificacionDocumentoService {
           String estado,
           boolean asignar,
           String descripcion) {
-        // El borrador no guarda la descripción de OTRO todavía: pendiente (ver DECISIONES.md).
         return carga.aplicarClasificacionBorrador(
-            idExpediente, idDocumento, tipo, confianza, modelo, estado, asignar);
+            idExpediente, idDocumento, tipo, confianza, modelo, estado, asignar, descripcion);
       }
 
       @Override

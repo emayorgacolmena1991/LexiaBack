@@ -245,6 +245,16 @@ public class OcrAzureBatchService {
 
     AnalyzeBatchResultItem item = procesarArchivo(sessionId, stored, tipoFinal, Modo.ASIGNAR).item();
     String estado = item.legible() ? "LEGIBLE" : "REVISAR";
+    // Sugerencia sin asignar: solo si el usuario ya eligió tipo (si no, el clasificador asignó).
+    String sugerencia = null;
+    Double sugerenciaConfianza = null;
+    if (tipo != null && item.legible() && StringUtils.hasText(item.textoExtraido())) {
+      Deteccion d = detectar(sessionId, fileId, item.textoExtraido());
+      if (d.ok() && d.tipo() != null && !d.tipo().equals(tipoFinal)) {
+        sugerencia = d.tipo();
+        sugerenciaConfianza = d.confianza() == null ? null : d.confianza().doubleValue();
+      }
+    }
     return new AnalyzeSingleResponse(
         item.fileId(),
         stored.nombreOriginal(),
@@ -253,7 +263,9 @@ public class OcrAzureBatchService {
         item.motivo(),
         item.scoreConfianza(),
         item.textoExtraido(),
-        estado);
+        estado,
+        sugerencia,
+        sugerenciaConfianza);
   }
 
   public LayoutExtractResult evaluarYExtraer(byte[] bytes, String mimeType) {

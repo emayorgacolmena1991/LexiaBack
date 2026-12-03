@@ -459,7 +459,8 @@ public class CargaDocumentoService {
       BigDecimal confianza,
       String modelo,
       String estado,
-      boolean asignar) {
+      boolean asignar,
+      String descripcion) {
     DraftExpediente draft = requireDraft(sessionId);
     synchronized (draft.documentos()) {
       StoredDoc doc = draft.documentos().get(fileId);
@@ -470,7 +471,7 @@ public class CargaDocumentoService {
       boolean fijado = draft.tipoFijadoPorUsuario(doc);
       boolean asigna = asignar && !fijado;
       if (asigna) {
-        doc = doc.withTipo(tipo);
+        doc = doc.withTipo(tipo, descripcion);
         draft.documentos().put(fileId, doc);
       }
       String origen =
