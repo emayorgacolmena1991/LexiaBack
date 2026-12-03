@@ -213,6 +213,15 @@ public class ComparecientesService {
   private static final Pattern CEDULA_EN_TEXTO = Pattern.compile("\\b\\d{10}\\b");
   private static final Set<String> TIPOS_CON_CEDULA = Set.of("CEDULA", "PAPELETA");
 
+  /** Primer número de 10 dígitos del texto OCR (cédula), o null. */
+  public static String primeraCedula(String textoOcr) {
+    if (textoOcr == null) {
+      return null;
+    }
+    Matcher m = CEDULA_EN_TEXTO.matcher(textoOcr);
+    return m.find() ? m.group() : null;
+  }
+
   /**
    * Liga cédula y papeleta al compareciente cuyo número aparece en el texto OCR del documento.
    * Si la cédula coincide con más de un compareciente, no liga (ambiguo). Los ya ligados no cambian.

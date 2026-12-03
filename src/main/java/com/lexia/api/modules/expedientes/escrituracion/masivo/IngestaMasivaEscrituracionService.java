@@ -19,6 +19,7 @@ import com.lexia.api.modules.identity.AuditEvent;
 import com.lexia.api.modules.identity.AuditEventRepository;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
+import com.lexia.api.modules.expedientes.comparecientes.ComparecientesService;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.CaseDetailItem;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.PromoverBorradorRequest;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.ActualizarTipoRequest;
@@ -650,10 +651,21 @@ public class IngestaMasivaEscrituracionService {
     } catch (ApiException noEsPdf) {
       paginas = null;
     }
-    return new ArchivoMetadatos(fileId.trim(), paginas, bytes.length);
+    String cedula =
+        carga.listarOcrResultados(fila.expedienteId.toString()).stream()
+            .filter(r -> r != null && fileId.trim().equals(r.idDocumento()))
+            .filter(r -> r.tipoDocumento() != null && TIPOS_CON_CEDULA.contains(r.tipoDocumento()))
+            .map(r -> ComparecientesService.primeraCedula(r.textoOcr()))
+            .filter(java.util.Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    return new ArchivoMetadatos(fileId.trim(), paginas, bytes.length, cedula);
   }
 
-  public record ArchivoMetadatos(String fileId, Integer paginas, long tamanoBytes) {}
+  private static final java.util.Set<String> TIPOS_CON_CEDULA = java.util.Set.of("CEDULA", "PAPELETA");
+
+  /** cedula: primer número de 10 dígitos del OCR, solo en CEDULA y PAPELETA. */
+  public record ArchivoMetadatos(String fileId, Integer paginas, long tamanoBytes, String cedula) {}
 
   private static String nombreParte(String original, int orden, int desde, int hasta) {
     String base = original == null || original.isBlank() ? "documento" : original;

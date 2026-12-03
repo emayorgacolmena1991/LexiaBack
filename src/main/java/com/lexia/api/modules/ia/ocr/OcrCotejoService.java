@@ -120,17 +120,26 @@ public class OcrCotejoService {
     }
     String id = sessionId.trim();
     UUID caso = parseUuid(caseId);
+    UUID borrador = parseUuid(id);
     if (caso == null) {
-      caso = parseUuid(id);
+      caso = borrador;
     }
     if (caso == null) {
       LOG.info("Cotejo sessionId={}: sin caseId, no hay extracción persistida", id);
       return empty(id);
     }
     UUID tenantId = AuthContext.require().tenantId();
-    List<DocumentoExtraidoDTO> docs = documentos.cargar(caso, tenantId);
-    if (docs.isEmpty()) {
-      docs = documentosBorrador(caso, tenantId);
+    // analizar-ia guarda con el expediente si existe y con el borrador si no: se prueban ambos ids.
+    List<UUID> candidatos = borrador == null || borrador.equals(caso) ? List.of(caso) : List.of(caso, borrador);
+    List<DocumentoExtraidoDTO> docs = List.of();
+    for (UUID candidato : candidatos) {
+      docs = documentos.cargar(candidato, tenantId);
+      if (docs.isEmpty()) {
+        docs = documentosBorrador(candidato, tenantId);
+      }
+      if (!docs.isEmpty()) {
+        break;
+      }
     }
     SeccionesCotejo secciones = seccionesDesdeExtraccion(docs);
     if (secciones.sections().isEmpty()) {
