@@ -1139,10 +1139,28 @@ public class IngestaMasivaEscrituracionService {
     }
   }
 
+  /** Unicidad del NIP por tenant (mismo criterio que el índice de app.legal_case). */
+  private boolean nipOcupado(UUID tenantId, String codigo) {
+    Number n =
+        (Number)
+            entityManager
+                .createNativeQuery("SELECT count(*) FROM app.legal_case WHERE tenant_id = ? AND code = ? AND deleted_at IS NULL")
+                .setParameter(1, tenantId)
+                .setParameter(2, codigo)
+                .getSingleResult();
+    return n.longValue() > 0;
+  }
+
   private Fila crearFila(AuthPrincipal principal, FilaRequest request) {
     String mode = IngestionMode.from(request.ingestionMode()).name();
     String codigo = StringUtils.hasText(request.codigo()) ? request.codigo().trim() : request.productCode();
     Fila fila = new Fila(request.clientRowId().trim(), codigo, request.productCode().trim(), request.canton().trim(), mode);
+    if (StringUtils.hasText(request.codigo()) && nipOcupado(principal.tenantId(), codigo)) {
+      fila.ocrEstado = "ERROR";
+      fila.semaforo = "ROJO";
+      fila.observaciones = "El NIP " + codigo + " ya existe como expediente. Usa otro NIP.";
+      return fila;
+    }
     try {
       var creado =
           carga.crearBorrador(new CrearBorradorRequest(null, fila.productCode, fila.canton, fila.ingestionMode));
