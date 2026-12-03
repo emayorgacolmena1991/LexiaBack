@@ -12,7 +12,7 @@ public enum CoactivaEtapa {
   NOTIFICACION_COA("notif_coa", "Notificación COA (OPI notificada)"),
   MEDIDAS_CAUTELARES("medidas", "Medidas cautelares"),
   ESCRITO("escrito", "Atención a escrito / levantamiento"),
-  EMBARGO("embargo", "Embargo de bienes"),
+  EMBARGO("embargo", "Embargo de valores"),
   HONORARIOS("honorarios", "Aplicación y honorarios"),
   AVALUO("avaluo", "Avalúo"),
   REMATE("remate", "Remate"),
