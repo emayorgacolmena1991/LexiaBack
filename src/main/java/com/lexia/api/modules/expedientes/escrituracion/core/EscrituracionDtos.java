@@ -1,6 +1,7 @@
 package com.lexia.api.modules.expedientes.escrituracion.core;
 
 import com.lexia.api.modules.expedientes.minutas.DatosBiessMinuta;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService;
 import com.lexia.api.modules.expedientes.minutas.MinutaViviendaData;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.DatosExtraidos;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Dictamen;
@@ -48,11 +49,25 @@ public final class EscrituracionDtos {
   public record PlantillaItem(
       String templateKind, String label, boolean companySuppliesCv, String storageKey) {}
 
+  /**
+   * {@code catalogoTipos}: el mismo catálogo DOC_TYPE que el secuencial (selector y etiquetas), para
+   * que el masivo no use la descripción del requisito como nombre.
+   */
   public record ProductoDetalle(
       String code,
       String label,
       List<DocumentoRequisitoItem> requisitos,
-      List<PlantillaItem> plantillas) {}
+      List<PlantillaItem> plantillas,
+      List<RequisitosService.TipoDocumental> catalogoTipos) {
+
+    public ProductoDetalle(
+        String code,
+        String label,
+        List<DocumentoRequisitoItem> requisitos,
+        List<PlantillaItem> plantillas) {
+      this(code, label, requisitos, plantillas, List.of());
+    }
+  }
 
   public record ConfigurarProductoRequest(
       String productCode, String canton, String ingestionMode, String operationTypeCode) {}

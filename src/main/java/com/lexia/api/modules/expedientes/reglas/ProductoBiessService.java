@@ -87,7 +87,12 @@ public class ProductoBiessService {
                         t.isCompanySuppliesCv(),
                         t.getStorageKey()))
             .toList();
-    return new ProductoDetalle(producto.getCode(), producto.getLabel(), docs, plantillas);
+    return new ProductoDetalle(
+        producto.getCode(),
+        producto.getLabel(),
+        docs,
+        plantillas,
+        requisitos.catalogoTipos(tenantId));
   }
 
   /**

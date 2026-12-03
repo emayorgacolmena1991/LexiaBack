@@ -14,6 +14,7 @@ import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ExtraccionExpedient
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ExtraccionMinutaVivienda;
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ValidacionDocumentoJson;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload;
+import com.lexia.api.modules.tenancy.TenantContext;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -23,8 +24,10 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -97,6 +100,8 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
   private final String apiKey;
   private final List<String> modelos;
   private final ObjectMapper objectMapper;
+  /** Opcional: sin Spring (tests) no se registra consumo. */
+  private IaConsumoLogStore consumoLog;
   private final ActoVariableCatalog actos;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -119,6 +124,11 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
             : (this.modelos.isEmpty() ? "" : this.modelos.get(0));
     this.objectMapper = objectMapper;
     this.actos = actos;
+  }
+
+  @Autowired(required = false)
+  void setConsumoLog(IaConsumoLogStore consumoLog) {
+    this.consumoLog = consumoLog;
   }
 
   @Override
@@ -1143,12 +1153,36 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
             .header("content-type", "application/json; charset=utf-8")
             .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
             .build();
+    long inicio = System.nanoTime();
     try {
-      return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      HttpResponse<String> res =
+          http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+      registrarConsumo(body, res.body(), (System.nanoTime() - inicio) / 1_000_000L);
+      return res;
     } catch (java.net.http.HttpTimeoutException timeout) {
       throw new LlmTimeoutException(
           "Claude no respondió en " + limite.toSeconds() + " segundos.", timeout);
     }
+  }
+
+  /** Nunca falla la llamada de negocio: si el registro de consumo falla, solo se avisa. */
+  private void registrarConsumo(String body, String respuesta, long tiempoMs) {
+    if (consumoLog == null || respuesta == null) {
+      return;
+    }
+    UUID tenant = TenantContext.getTenantId();
+    if (tenant == null) {
+      return;
+    }
+    IaConsumoRegistro.desde(objectMapper, body, respuesta)
+        .ifPresent(
+            r -> {
+              try {
+                consumoLog.guardar(tenant, r, tiempoMs);
+              } catch (RuntimeException ex) {
+                LOG.warn("No se pudo registrar el consumo de IA: {}", ex.getMessage());
+              }
+            });
   }
 
   private String construirBodyExpedienteCompleto(String modelo, String systemPrompt, String texto)

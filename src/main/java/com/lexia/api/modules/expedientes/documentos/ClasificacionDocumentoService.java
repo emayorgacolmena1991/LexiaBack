@@ -7,9 +7,13 @@ import com.lexia.api.modules.ia.llm.AnalisisDocumentoService;
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ClasificacionDocumento;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.text.Normalizer;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -195,7 +199,8 @@ public class ClasificacionDocumentoService {
 
   /** Solo la llamada al LLM y la normalización a la lista cerrada. No escribe. */
   private Deteccion consultar(String idExpediente, String idDocumento, String textoOcr) {
-    List<String> tipos = tiposDelCatalogo(idExpediente);
+    Catalogo catalogo = catalogoDelExpediente(idExpediente);
+    List<String> tipos = catalogo.codigos();
     if (tipos.isEmpty()) {
       LOG.info("Clasificación omitida doc={}: el expediente no tiene catálogo de tipos", idDocumento);
       return Deteccion.OMITIDA;
@@ -230,7 +235,7 @@ public class ClasificacionDocumentoService {
     }
     return new Deteccion(
         Deteccion.OK,
-        normalizar(respuesta.tipo(), tipos),
+        normalizar(respuesta.tipo(), tipos, catalogo.porEtiqueta()),
         confianza(respuesta.confianza()),
         respuesta.modelo());
   }
@@ -272,19 +277,42 @@ public class ClasificacionDocumentoService {
     return new Resultado(estado, asignado ? tipo : null, tipo, confianza, vigente);
   }
 
-  private List<String> tiposDelCatalogo(String idExpediente) {
+  /** Códigos permitidos y, por etiqueta normalizada, su código (el LLM a veces devuelve la etiqueta). */
+  record Catalogo(List<String> codigos, Map<String, String> porEtiqueta) {}
+
+  private Catalogo catalogoDelExpediente(String idExpediente) {
     Set<String> codigos = new LinkedHashSet<>();
+    Map<String, String> porEtiqueta = new LinkedHashMap<>();
     for (TipoPermitidoDTO tipo : carga.tiposPermitidos(idExpediente)) {
-      if (tipo != null && StringUtils.hasText(tipo.codigo()) && !OTRO.equals(tipo.codigo().trim())) {
-        codigos.add(tipo.codigo().trim());
+      if (tipo == null || !StringUtils.hasText(tipo.codigo()) || OTRO.equals(tipo.codigo().trim())) {
+        continue;
+      }
+      String codigo = tipo.codigo().trim();
+      codigos.add(codigo);
+      if (StringUtils.hasText(tipo.nombre())) {
+        porEtiqueta.putIfAbsent(claveEtiqueta(tipo.nombre()), codigo);
       }
     }
-    return List.copyOf(codigos);
+    return new Catalogo(List.copyOf(codigos), Map.copyOf(porEtiqueta));
   }
 
   static String normalizar(String tipo, List<String> tipos) {
+    return normalizar(tipo, tipos, Map.of());
+  }
+
+  /** Acepta el código exacto o la etiqueta del catálogo (sin tildes ni mayúsculas); si no, OTRO. */
+  static String normalizar(String tipo, List<String> tipos, Map<String, String> porEtiqueta) {
     String t = tipo == null ? "" : tipo.trim();
-    return tipos.contains(t) ? t : OTRO;
+    if (tipos.contains(t)) {
+      return t;
+    }
+    String codigo = porEtiqueta.get(claveEtiqueta(t));
+    return codigo != null ? codigo : OTRO;
+  }
+
+  static String claveEtiqueta(String texto) {
+    String sinTildes = Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+    return sinTildes.trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
   }
 
   static BigDecimal confianza(double valor) {
