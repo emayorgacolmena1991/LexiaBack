@@ -124,6 +124,7 @@ class MinutaGenerationOverridesTest {
 
     when(precioFormaPago.capa(any(), any())).thenReturn(Map.of(PrecioFormaPago.PRECIO, "100000"));
     DocxMinutaRenderer renderer = new DocxMinutaRenderer();
+    ExtraccionMinutaCache cacheExtraccion = mock(ExtraccionMinutaCache.class);
     service =
         new MinutaGenerationService(
             mock(AuthorizationService.class),
@@ -143,7 +144,9 @@ class MinutaGenerationOverridesTest {
             mock(MinutaDocxContenido.class),
             new ExpedienteVariablesService(actos, renderer, mapper),
             pdf,
-            precioFormaPago);
+            precioFormaPago,
+            mock(com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore.class),
+            cacheExtraccion);
   }
 
   @AfterEach

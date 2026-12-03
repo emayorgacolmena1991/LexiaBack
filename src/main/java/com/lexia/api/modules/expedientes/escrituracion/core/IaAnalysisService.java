@@ -17,6 +17,9 @@ import com.lexia.api.modules.expedientes.escrituracion.core.IaAnalysisDtos.Analy
 import com.lexia.api.modules.ia.llm.ExpedienteCompletoLlmService;
 import com.lexia.api.modules.ia.llm.ExpedienteCompletoLlmService.Ejecucion;
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ExtraccionExpedienteCompleto;
+import com.lexia.api.modules.expedientes.minutas.ExtraccionMinutaCache;
+import com.lexia.api.modules.expedientes.minutas.InmuebleCanonico;
+import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.CampoFuente;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.DatosExtraidos;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Dictamen;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Inmueble;
@@ -54,7 +57,9 @@ import org.springframework.util.StringUtils;
 public class IaAnalysisService {
 
   private static final Logger LOG = LoggerFactory.getLogger(IaAnalysisService.class);
-  private static final Set<String> GRUPOS = Set.of("comprador", "vendedor", "inmueble");
+  /** Al re-analizar se borran también los canónicos y la extracción de minuta en caché. */
+  private static final Set<String> GRUPOS =
+      Set.of("comprador", "vendedor", "inmueble", ExtraccionMinutaCache.GRUPO);
   private static final String ID_CONSOLIDADO = "consolidado";
   private static final Pattern OBS =
       Pattern.compile("^\\[(HIGH|MEDIUM|LOW)]\\s+([^:]+):\\s*(.*)$");
@@ -230,6 +235,9 @@ public class IaAnalysisService {
     if (!pendientesPrevias.isEmpty()) {
       dictamen = fusionarDictamenRegularizacion(pendientesPrevias, dictamen);
     }
+    InmuebleCanonico.Resultado canon =
+        resolverInmueble(ext.payload().datosExtraidos(), documentosExtraidos);
+    dictamen = conDiscrepancias(dictamen, canon.discrepancias());
     ProcesarExpedienteCompletoResult response =
         new ProcesarExpedienteCompletoResult(
             expedienteId,
@@ -240,7 +248,7 @@ public class IaAnalysisService {
             dictamen);
 
     if (legalCase != null) {
-      persistExtracted(tenantId, expedienteId, response.datosExtraidos());
+      persistExtracted(tenantId, expedienteId, response.datosExtraidos(), canon);
     }
     if (writingFile != null) {
       persistStudy(tenantId, writingFile, response.dictamen());
@@ -331,10 +339,102 @@ public class IaAnalysisService {
         new Inmueble(
             values.get("inmueble.claveCatastral"),
             values.get("inmueble.linderos"),
-            parseDouble(values.get("inmueble.avaluo"))));
+            parseDouble(values.get("inmueble.avaluo")),
+            campoGuardado(values, "canton"),
+            campoGuardado(values, "parroquia"),
+            campoGuardado(values, "provincia"),
+            campoGuardado(values, "linderoNorte"),
+            campoGuardado(values, "linderoSur"),
+            campoGuardado(values, "linderoEste"),
+            campoGuardado(values, "linderoOeste"),
+            campoGuardado(values, "superficieM2"),
+            campoGuardado(values, "descripcion"),
+            campoGuardado(values, "descripcionAntecedentes"),
+            campoGuardado(values, "descripcionHipoteca")));
   }
 
-  private void persistExtracted(UUID tenantId, UUID caseId, DatosExtraidos datos) {
+  private static CampoFuente campoGuardado(Map<String, String> values, String llm) {
+    String valor = values.get("inmueble." + llm);
+    return StringUtils.hasText(valor)
+        ? new CampoFuente(valor, values.get("inmueble." + llm + ".fuente"))
+        : null;
+  }
+
+  /** Campo canónico del LLM por su nombre JSON en {@code datosConsolidados.inmueble}. */
+  private static CampoFuente campoLlm(Inmueble inmueble, String llm) {
+    return switch (llm) {
+      case "canton" -> inmueble.canton();
+      case "parroquia" -> inmueble.parroquia();
+      case "provincia" -> inmueble.provincia();
+      case "linderoNorte" -> inmueble.linderoNorte();
+      case "linderoSur" -> inmueble.linderoSur();
+      case "linderoEste" -> inmueble.linderoEste();
+      case "linderoOeste" -> inmueble.linderoOeste();
+      case "superficieM2" -> inmueble.superficieM2();
+      case "descripcion" -> inmueble.descripcion();
+      case "descripcionAntecedentes" -> inmueble.descripcionAntecedentes();
+      case "descripcionHipoteca" -> inmueble.descripcionHipoteca();
+      default -> null;
+    };
+  }
+
+  /**
+   * Inmueble canónico del expediente: el consolidado del LLM manda y los documentos lo contrastan
+   * (paso 5). Las discrepancias pasan al dictamen como observaciones.
+   */
+  private static InmuebleCanonico.Resultado resolverInmueble(
+      DatosExtraidos datos, List<DocumentoExtraidoDTO> documentos) {
+    Map<String, InmuebleCanonico.Valor> consolidado = new LinkedHashMap<>();
+    Inmueble inmueble = datos == null ? null : datos.inmueble();
+    if (inmueble != null) {
+      for (InmuebleCanonico.Campo campo : InmuebleCanonico.CAMPOS) {
+        CampoFuente cf = campoLlm(inmueble, campo.llm());
+        if (cf != null && StringUtils.hasText(cf.valor())) {
+          consolidado.put(
+              campo.clave(), new InmuebleCanonico.Valor(cf.valor(), cf.fuenteDocumentoId()));
+        }
+      }
+    }
+    List<InmuebleCanonico.Fuente> fuentes =
+        documentos.stream()
+            .map(
+                d ->
+                    new InmuebleCanonico.Fuente(
+                        d.tipoDocumento(), d.documentoId(), d.datosClave()))
+            .toList();
+    return InmuebleCanonico.resolver(consolidado, fuentes);
+  }
+
+  /** Cada discrepancia entra al dictamen como observación; un APPROVED pasa a WITH_OBSERVATIONS. */
+  private static Dictamen conDiscrepancias(
+      Dictamen dictamen, List<InmuebleCanonico.Discrepancia> discrepancias) {
+    if (discrepancias.isEmpty()) {
+      return dictamen;
+    }
+    List<Observacion> obs =
+        new ArrayList<>(
+            dictamen == null || dictamen.observaciones() == null
+                ? List.of()
+                : dictamen.observaciones());
+    for (InmuebleCanonico.Discrepancia d : discrepancias) {
+      obs.add(
+          new Observacion(
+              "INMUEBLE_DISCREPANCIA", "MEDIUM", d.mensaje(), d.documentoId(), List.of(), null));
+    }
+    String estado =
+        dictamen == null || !StringUtils.hasText(dictamen.estado())
+                || "APPROVED".equalsIgnoreCase(dictamen.estado().trim())
+            ? "WITH_OBSERVATIONS"
+            : dictamen.estado().trim();
+    return new Dictamen(
+        estado,
+        dictamen == null ? "" : dictamen.resumen(),
+        List.copyOf(obs),
+        dictamen == null ? List.of() : dictamen.validaciones());
+  }
+
+  private void persistExtracted(
+      UUID tenantId, UUID caseId, DatosExtraidos datos, InmuebleCanonico.Resultado canon) {
     extractedData.deleteByCaseIdAndTenantIdAndFieldGroupIn(caseId, tenantId, GRUPOS);
     if (datos == null) {
       return;
@@ -342,13 +442,20 @@ public class IaAnalysisService {
     savePersona(tenantId, caseId, "comprador", datos.comprador());
     savePersona(tenantId, caseId, "vendedor", datos.vendedor());
     Inmueble inmueble = datos.inmueble();
-    if (inmueble == null) {
-      return;
+    if (inmueble != null) {
+      saveCampo(tenantId, caseId, "inmueble", "claveCatastral", inmueble.claveCatastral());
+      saveCampo(tenantId, caseId, "inmueble", "linderos", inmueble.linderos());
+      if (inmueble.avaluo() != null) {
+        saveCampo(tenantId, caseId, "inmueble", "avaluo", inmueble.avaluo().toString());
+      }
     }
-    saveCampo(tenantId, caseId, "inmueble", "claveCatastral", inmueble.claveCatastral());
-    saveCampo(tenantId, caseId, "inmueble", "linderos", inmueble.linderos());
-    if (inmueble.avaluo() != null) {
-      saveCampo(tenantId, caseId, "inmueble", "avaluo", inmueble.avaluo().toString());
+    // Paso 5: canónicos resueltos, guardados una vez por expediente con su documento fuente.
+    for (InmuebleCanonico.Campo campo : InmuebleCanonico.CAMPOS) {
+      InmuebleCanonico.Valor valor = canon.campos().get(campo.clave());
+      if (valor != null) {
+        saveCampo(tenantId, caseId, "inmueble", campo.llm(), valor.valor());
+        saveCampo(tenantId, caseId, "inmueble", campo.llm() + ".fuente", valor.fuenteDocumentoId());
+      }
     }
   }
 

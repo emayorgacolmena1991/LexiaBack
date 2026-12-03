@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -87,6 +88,12 @@ public class MinutaGenerationService {
   private final DocxPdfConverter pdf;
   private final PrecioFormaPagoService precioFormaPago;
 
+  /** Documentos extraídos del expediente (inmueble por prioridad, paso 5). */
+  private final com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore documentosExtraidos;
+
+  /** Extracción IA de la minuta, una por producto y plantilla (paso 5). */
+  private final ExtraccionMinutaCache cacheExtraccion;
+
   private static final String MIME_DOCX =
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -118,7 +125,9 @@ public class MinutaGenerationService {
       MinutaDocxContenido contenido,
       ExpedienteVariablesService variablesService,
       DocxPdfConverter pdf,
-      PrecioFormaPagoService precioFormaPago) {
+      PrecioFormaPagoService precioFormaPago,
+      com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore documentosExtraidos,
+      ExtraccionMinutaCache cacheExtraccion) {
     this.authorization = authorization;
     this.legalCases = legalCases;
     this.writingFiles = writingFiles;
@@ -137,6 +146,8 @@ public class MinutaGenerationService {
     this.variablesService = variablesService;
     this.pdf = pdf;
     this.precioFormaPago = precioFormaPago;
+    this.documentosExtraidos = documentosExtraidos;
+    this.cacheExtraccion = cacheExtraccion;
   }
 
   // --- TICKET-INT-102: flujo data-driven (variables JSON → poi-tl → PDF de previsualización) ---
@@ -925,24 +936,72 @@ public class MinutaGenerationService {
       String sessionIdHint,
       String productCode,
       String templateKind) {
-    MinutaViviendaData data = extraerConIa(legalCase, sessionIdHint, productCode, templateKind);
-    completarDesdeConsolidado(tenantId, caseId, data);
-    completarDesdeDocumentos(tenantId, caseId, data);
-    aplicarDatosBiessGuardados(tenantId, caseId, data);
+    // Primero el expediente (consolidado, documentos, BIESS). La IA solo entra si quedan huecos
+    // de la plantilla, y su resultado se reutiliza para la misma plantilla del expediente.
+    MinutaViviendaData sinIa = new MinutaViviendaData();
+    completarDesdeExpediente(tenantId, caseId, sinIa);
+    MinutaViviendaData data =
+        faltanCamposDePlantilla(productCode, templateKind, sinIa)
+            ? extraerConIaCacheada(tenantId, caseId, legalCase, sessionIdHint, productCode, templateKind)
+            : new MinutaViviendaData();
+    completarDesdeExpediente(tenantId, caseId, data);
     ExpedienteVariablesService.letrasDesdeMonto(data);
     return data;
   }
 
-  private MinutaViviendaData extraerConIa(
+  private void completarDesdeExpediente(UUID tenantId, UUID caseId, MinutaViviendaData data) {
+    completarDesdeConsolidado(tenantId, caseId, data);
+    completarDesdeDocumentos(tenantId, caseId, data);
+    aplicarDatosBiessGuardados(tenantId, caseId, data);
+  }
+
+  /** Sin plantilla conocida se extrae como antes. */
+  private boolean faltanCamposDePlantilla(
+      String productCode, String templateKind, MinutaViviendaData data) {
+    if (templateKind == null) {
+      return true;
+    }
+    Map<String, Object> campos = data.toTemplateMap();
+    return catalog
+        .find(productCode, templateKind)
+        .map(
+            d ->
+                d.requiredFields().stream()
+                    .anyMatch(campo -> MinutaViviendaData.isMissing(campos.get(campo))))
+        .orElse(true);
+  }
+
+  /** Extracción de la plantilla: se reutiliza de la caché si ya existe para este expediente. */
+  MinutaViviendaData extraerConIaCacheada(
+      UUID tenantId,
+      UUID caseId,
+      LegalCase legalCase,
+      String sessionIdHint,
+      String productCode,
+      String templateKind) {
+    Optional<MinutaViviendaData> enCache =
+        cacheExtraccion.leer(tenantId, caseId, productCode, templateKind);
+    if (enCache.isPresent()) {
+      LOG.info("Minuta case={} kind={}: extracción IA desde caché", caseId, templateKind);
+      return enCache.get();
+    }
+    Optional<MinutaViviendaData> extraido =
+        extraerConIa(legalCase, sessionIdHint, productCode, templateKind);
+    extraido.ifPresent(d -> cacheExtraccion.guardar(tenantId, caseId, productCode, templateKind, d));
+    return extraido.orElseGet(MinutaViviendaData::new);
+  }
+
+  /** Vacío si no hay extracción utilizable (sin LLM, sin OCR, error o excepción). */
+  private Optional<MinutaViviendaData> extraerConIa(
       LegalCase legalCase, String sessionIdHint, String productCode, String templateKind) {
     if (!analisis.isConfigured()) {
       LOG.info("Minuta case={}: LLM no configurado, se usa solo el expediente", legalCase.getId());
-      return new MinutaViviendaData();
+      return Optional.empty();
     }
     String ocr = findOcrConsolidated(legalCase, sessionIdHint);
     if (ocr == null) {
       LOG.info("Minuta case={}: sin OCR consolidado, se omite la extracción IA", legalCase.getId());
-      return new MinutaViviendaData();
+      return Optional.empty();
     }
     try {
       ExtraccionMinutaVivienda extraccion =
@@ -952,15 +1011,15 @@ public class MinutaGenerationService {
             "Minuta case={}: extracción IA no disponible ({}); se usa solo el expediente",
             legalCase.getId(),
             extraccion == null ? "sin respuesta" : extraccion.motivo());
-        return new MinutaViviendaData();
+        return Optional.empty();
       }
-      return extraccion.data();
+      return Optional.of(extraccion.data());
     } catch (RuntimeException e) {
       LOG.warn(
           "Minuta case={}: fallo del LLM ({}); se usa solo el expediente",
           legalCase.getId(),
           e.getMessage());
-      return new MinutaViviendaData();
+      return Optional.empty();
     }
   }
 
@@ -972,15 +1031,6 @@ public class MinutaGenerationService {
   private org.springframework.beans.factory.ObjectProvider<
           com.lexia.api.modules.expedientes.comparecientes.ComparecientesService>
       comparecientes;
-
-  /** Opcional: documentos extraídos del expediente (inmueble por prioridad). */
-  private com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore documentosExtraidos;
-
-  @org.springframework.beans.factory.annotation.Autowired(required = false)
-  void setDocumentosExtraidos(
-      com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore documentosExtraidos) {
-    this.documentosExtraidos = documentosExtraidos;
-  }
 
   @org.springframework.beans.factory.annotation.Autowired
   void setComparecientes(
@@ -1067,8 +1117,25 @@ public class MinutaGenerationService {
                     new InmuebleCanonico.Fuente(
                         d.tipoDocumento(), d.documentoId(), d.datosClave()))
             .toList();
-    InmuebleCanonico.Resultado r = InmuebleCanonico.resolver(fuentes);
-    r.observaciones().forEach(o -> LOG.warn("Minuta case={}: {}", caseId, o));
+    // Discrepancias: se registran en el dictamen al analizar (IaAnalysisService), no aquí.
+    Map<String, String> etiquetas = new HashMap<>();
+    for (ExtractedData row :
+        extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(caseId, tenantId)) {
+      if (row.getFieldLabel() != null && row.getFieldLabel().startsWith("inmueble.")) {
+        etiquetas.put(row.getFieldLabel(), row.getFieldValue());
+      }
+    }
+    Map<String, InmuebleCanonico.Valor> delLlm = new HashMap<>();
+    for (InmuebleCanonico.Campo campo : InmuebleCanonico.CAMPOS) {
+      String valor = etiquetas.get("inmueble." + campo.llm());
+      if (StringUtils.hasText(valor)) {
+        delLlm.put(
+            campo.clave(),
+            new InmuebleCanonico.Valor(
+                valor.trim(), etiquetas.get("inmueble." + campo.llm() + ".fuente")));
+      }
+    }
+    InmuebleCanonico.Resultado r = InmuebleCanonico.resolver(delLlm, fuentes);
     completar(data.getCantonInmueble(), valorDe(r, "canton_inmueble"), data::setCantonInmueble);
     completar(data.getParroquiaInmueble(), valorDe(r, "parroquia_inmueble"), data::setParroquiaInmueble);
     completar(data.getProvinciaInmueble(), valorDe(r, "provincia_inmueble"), data::setProvinciaInmueble);

@@ -1332,6 +1332,26 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
     props.putObject("claveCatastral").put("type", "string");
     props.putObject("linderos").put("type", "string");
     props.putObject("avaluo").put("type", "number");
+    // Paso 5: cada campo canónico viene con su documento fuente.
+    for (String campo :
+        List.of(
+            "canton",
+            "parroquia",
+            "provincia",
+            "linderoNorte",
+            "linderoSur",
+            "linderoEste",
+            "linderoOeste",
+            "superficieM2",
+            "descripcion",
+            "descripcionAntecedentes",
+            "descripcionHipoteca")) {
+      ObjectNode campoNode = props.putObject(campo);
+      campoNode.put("type", "object");
+      ObjectNode campoProps = campoNode.putObject("properties");
+      campoProps.putObject("valor").putArray("type").add("string").add("null");
+      campoProps.putObject("fuenteDocumentoId").putArray("type").add("string").add("null");
+    }
     node.putArray("required").add("claveCatastral").add("linderos").add("avaluo");
     return node;
   }

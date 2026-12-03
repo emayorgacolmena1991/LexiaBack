@@ -30,6 +30,12 @@ public record ProcesarExpedienteCompletoPayload(
         vendedores son listas SIN tope con TODAS las personas de cada parte (titulares, cónyuges,
         herederos, representantes de compañías y apoderados), cada una con su rol y los id de
         <documento> que le pertenecen (cédula, certificado de votación, nombramiento, poder).
+        inmueble: claveCatastral, linderos, avaluo y los campos canton, parroquia, provincia,
+        linderoNorte, linderoSur, linderoEste, linderoOeste, superficieM2, descripcion,
+        descripcionAntecedentes y descripcionHipoteca, cada uno como {valor, fuenteDocumentoId}.
+        Para cada campo busca en este orden: historia de dominio → escritura antecedente →
+        avalúo; el primero que lo tenga gana. fuenteDocumentoId es el id del documento de donde
+        sale el valor. Si ningún documento lo dice, valor null.
       - dictamen: estado (APPROVED | WITH_OBSERVATIONS | REJECTED), resumen, observaciones y
         validaciones.
         Una observación es únicamente un problema que requiere acción. Lo que está correcto
@@ -126,8 +132,47 @@ public record ProcesarExpedienteCompletoPayload(
     }
   }
 
+  /**
+   * Valor canónico con su documento fuente. Acepta también un string plano: si el modelo no
+   * devuelve la forma {@code {valor, fuenteDocumentoId}}, el campo queda con valor sin fuente y el
+   * parseo del expediente no falla.
+   */
   @JsonIgnoreProperties(ignoreUnknown = true)
-  public record Inmueble(String claveCatastral, String linderos, Double avaluo) {}
+  public record CampoFuente(String valor, String fuenteDocumentoId) {
+
+    @com.fasterxml.jackson.annotation.JsonCreator(
+        mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING)
+    public static CampoFuente desdeTexto(String valor) {
+      return valor == null ? null : new CampoFuente(valor, null);
+    }
+  }
+
+  /**
+   * Inmueble consolidado. Los campos canónicos (paso 5) se resuelven por prioridad historia de
+   * dominio → escritura antecedente → avalúo; los tres primeros son el formato anterior.
+   */
+  @JsonIgnoreProperties(ignoreUnknown = true)
+  public record Inmueble(
+      String claveCatastral,
+      String linderos,
+      Double avaluo,
+      CampoFuente canton,
+      CampoFuente parroquia,
+      CampoFuente provincia,
+      CampoFuente linderoNorte,
+      CampoFuente linderoSur,
+      CampoFuente linderoEste,
+      CampoFuente linderoOeste,
+      CampoFuente superficieM2,
+      CampoFuente descripcion,
+      CampoFuente descripcionAntecedentes,
+      CampoFuente descripcionHipoteca) {
+
+    /** Formato anterior (sin campos canónicos). */
+    public Inmueble(String claveCatastral, String linderos, Double avaluo) {
+      this(claveCatastral, linderos, avaluo, null, null, null, null, null, null, null, null, null, null, null);
+    }
+  }
 
   /**
    * @param observaciones solo problemas que requieren acción del abogado.
