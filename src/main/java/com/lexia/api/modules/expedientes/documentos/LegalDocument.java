@@ -41,6 +41,12 @@ public class LegalDocument implements Persistable<UUID> {
   @Column(name = "deleted_at")
   private Instant deletedAt;
 
+  @Column(name = "archivado_at")
+  private Instant archivadoAt;
+
+  @Column(name = "archivado_por")
+  private UUID archivadoPor;
+
   @Column(name = "tipo_sugerido", length = 80)
   private String tipoSugerido;
 
@@ -378,5 +384,17 @@ public class LegalDocument implements Persistable<UUID> {
     Instant now = Instant.now();
     this.deletedAt = now;
     this.updatedAt = now;
+  }
+
+  /** Original conservado tras separar un PDF: sigue en almacenamiento, fuera de listados y OCR. */
+  public void archivar(UUID userId) {
+    Instant now = Instant.now();
+    this.archivadoAt = now;
+    this.archivadoPor = userId;
+    this.updatedAt = now;
+  }
+
+  public boolean isArchivado() {
+    return archivadoAt != null;
   }
 }

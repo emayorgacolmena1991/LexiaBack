@@ -14,6 +14,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.documentos.SeparadorPdf;
+import com.lexia.api.modules.identity.AuditEvent;
+import com.lexia.api.modules.identity.AuditEventRepository;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.CaseDetailItem;
@@ -113,6 +116,7 @@ public class IngestaMasivaEscrituracionService {
   private final ProveedorIaAlertasService proveedorIaAlertas;
   private final BatchEventPublisherService ssePublisher;
   private final IngestaLoteNotificacionService loteNotificaciones;
+  private final AuditEventRepository auditEvents;
 
   /** Cada job lo corre la instancia que lo encoló: los archivos están en su disco local. */
   @Value("${lexia.worker.id}")
@@ -135,7 +139,9 @@ public class IngestaMasivaEscrituracionService {
       PlatformTransactionManager transactionManager,
       ProveedorIaAlertasService proveedorIaAlertas,
       BatchEventPublisherService ssePublisher,
-      IngestaLoteNotificacionService loteNotificaciones) {
+      IngestaLoteNotificacionService loteNotificaciones,
+      AuditEventRepository auditEvents) {
+    this.auditEvents = auditEvents;
     this.carga = carga;
     this.casos = casos;
     this.borradores = borradores;
@@ -567,6 +573,93 @@ public class IngestaMasivaEscrituracionService {
     actualizarItemEnBd(lote.id, tenant, fila, false);
     actualizarContadoresLote(lote.id, tenant, lote.fase);
     return snapshot(cargar(principal.tenantId(), batchId));
+  }
+
+  /**
+   * Separa un PDF ya subido en partes (rangos de páginas + tipo). Crea un documento por parte,
+   * archiva el original (no lo borra) y encola OCR para cada parte.
+   */
+  public LoteStatus separarArchivo(
+      UUID batchId, String clientRowId, String fileId, List<SeparadorPdf.Parte> partes) {
+    if (!StringUtils.hasText(fileId)) {
+      throw ApiException.badRequest("fileId es obligatorio.");
+    }
+    Lote lote = require(batchId);
+    AuthPrincipal principal = AuthContext.require();
+    Fila fila = fila(lote, clientRowId);
+    exigirGestionArchivos(fila);
+    String sesion = exigirExpediente(fila);
+    String origenId = fileId.trim();
+    StoredDoc origen = carga.requireStoredDoc(sesion, origenId);
+    List<byte[]> piezas = SeparadorPdf.separar(origen.bytes(), partes);
+    List<Archivo> nuevos = new ArrayList<>();
+    for (int i = 0; i < partes.size(); i++) {
+      SeparadorPdf.Parte parte = partes.get(i);
+      String nombre = nombreParte(origen.nombreOriginal(), i + 1, parte.desde(), parte.hasta());
+      DocumentoCargadoDTO doc = carga.subirParte(sesion, nombre, piezas.get(i), parte.codigoTipo());
+      nuevos.add(Archivo.nuevo(doc.idDocumento(), doc.nombreOriginal(), parte.codigoTipo().trim()));
+    }
+    carga.archivar(sesion, origenId);
+    carga.borrarOcr(sesion, origenId);
+    synchronized (fila) {
+      fila.archivos.removeIf(archivo -> origenId.equals(archivo.fileId));
+      fila.archivos.addAll(nuevos);
+      fila.ocrEstado = "PROCESANDO";
+      fila.semaforo = "GRIS";
+      fila.iaEstado = "PENDIENTE";
+      fila.iaResumen = null;
+    }
+    synchronized (lote) {
+      lote.fase = "OCR";
+    }
+    for (Archivo nuevo : nuevos) {
+      encolarProcesarDocumento(lote, fila, nuevo, principal);
+    }
+    UUID tenant = lote.tenantId != null ? lote.tenantId : principal.tenantId();
+    actualizarItemEnBd(lote.id, tenant, fila, false);
+    actualizarContadoresLote(lote.id, tenant, lote.fase);
+    auditEvents.save(
+        AuditEvent.of(
+            principal.tenantId(),
+            principal.userId(),
+            "EXPEDIENTE_DOCUMENTO_SEPARADO",
+            "EXPEDIENTE",
+            fila.expedienteId,
+            "OK",
+            null,
+            null));
+    return snapshot(cargar(principal.tenantId(), batchId));
+  }
+
+  /** Páginas (solo PDF; null si no se puede leer) y tamaño real del archivo ya subido. */
+  public ArchivoMetadatos metadatosArchivo(UUID batchId, String clientRowId, String fileId) {
+    if (!StringUtils.hasText(fileId)) {
+      throw ApiException.badRequest("fileId es obligatorio.");
+    }
+    Lote lote = require(batchId);
+    AuthContext.require();
+    Fila fila = fila(lote, clientRowId);
+    if (fila.expedienteId == null) {
+      throw ApiException.badRequest("La fila no tiene expediente.");
+    }
+    StoredDoc doc = carga.requireStoredDoc(fila.expedienteId.toString(), fileId.trim());
+    byte[] bytes = doc.bytes() == null ? new byte[0] : doc.bytes();
+    Integer paginas = null;
+    try {
+      paginas = SeparadorPdf.paginas(bytes);
+    } catch (ApiException noEsPdf) {
+      paginas = null;
+    }
+    return new ArchivoMetadatos(fileId.trim(), paginas, bytes.length);
+  }
+
+  public record ArchivoMetadatos(String fileId, Integer paginas, long tamanoBytes) {}
+
+  private static String nombreParte(String original, int orden, int desde, int hasta) {
+    String base = original == null || original.isBlank() ? "documento" : original;
+    int punto = base.lastIndexOf('.');
+    String raiz = punto > 0 ? base.substring(0, punto) : base;
+    return raiz + " - parte " + orden + " (p" + desde + "-" + hasta + ").pdf";
   }
 
   public LoteStatus eliminarArchivo(UUID batchId, String clientRowId, String fileId) {

@@ -168,7 +168,10 @@ public class ObservacionesPorDocumento {
   }
 
   private List<LegalDocument> vigentes(UUID caseId, UUID tenantId) {
-    return documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(caseId, tenantId);
+    return documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(caseId, tenantId)
+        .stream()
+        .filter(doc -> !doc.isArchivado())
+        .toList();
   }
 
   public record Agrupadas(

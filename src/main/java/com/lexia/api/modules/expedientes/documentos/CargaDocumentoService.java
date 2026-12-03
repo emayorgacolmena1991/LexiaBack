@@ -883,6 +883,28 @@ public class CargaDocumentoService {
     }
   }
 
+  /** Parte de un PDF separado: se guarda como documento nuevo del expediente guardado. */
+  public DocumentoCargadoDTO subirParte(String idExpediente, String nombre, byte[] bytes, String codigoTipo) {
+    CaseDocumentoStore.CaseFileContext official = caseDocs.context(idExpediente);
+    if (official == null) {
+      throw ApiException.badRequest("Solo se pueden separar documentos de un expediente guardado.");
+    }
+    exigirTipoPermitido(idExpediente, codigoTipo.trim());
+    AuthPrincipal auth = AuthContext.get();
+    String mime = mimeDeExtension(extensionOf(nombre));
+    return caseDocs.subir(official, nombre, mime, bytes, codigoTipo.trim(), null);
+  }
+
+  /** Archiva el original tras separarlo: no se borra, sale de listados y de OCR. */
+  public void archivar(String idExpediente, String idDocumento) {
+    CaseDocumentoStore.CaseFileContext official = caseDocs.context(idExpediente);
+    if (official == null) {
+      throw ApiException.badRequest("Solo se pueden archivar documentos de un expediente guardado.");
+    }
+    AuthPrincipal auth = AuthContext.get();
+    caseDocs.archivar(official, idDocumento, auth == null ? null : auth.userId());
+  }
+
   public void eliminar(String idExpediente, String idDocumento) {
     CaseDocumentoStore.CaseFileContext official = caseDocs.context(idExpediente);
     if (official != null) {

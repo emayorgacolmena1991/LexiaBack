@@ -13,6 +13,7 @@ import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.LotesPageDto;
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.ResumenLote;
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.ReclasificacionLoteResponse;
+import com.lexia.api.modules.expedientes.documentos.SeparadorPdf;
 import com.lexia.api.modules.identity.AuthorizationService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -121,6 +122,36 @@ public class IngestaMasivaEscrituracionController {
     PermisoExpediente.escribir(authorization);
     return ingesta.eliminarArchivo(batchId, clientRowId, fileId);
   }
+
+  /** Separa un PDF del item en partes (rangos de páginas + tipo); el original queda archivado. */
+  @PostMapping("/{batchId}/items/{itemId}/archivos/{fileId}/separar")
+  public LoteStatus separarArchivo(
+      @PathVariable UUID batchId,
+      @PathVariable("itemId") String clientRowId,
+      @PathVariable String fileId,
+      @RequestBody SepararArchivoRequest request) {
+    PermisoExpediente.escribir(authorization);
+    List<SeparadorPdf.Parte> partes =
+        request == null || request.partes() == null
+            ? List.of()
+            : request.partes().stream()
+                .map(p -> new SeparadorPdf.Parte(p.desde(), p.hasta(), p.codigoTipo()))
+                .toList();
+    return ingesta.separarArchivo(batchId, clientRowId, fileId, partes);
+  }
+
+  @GetMapping("/{batchId}/items/{itemId}/archivos/{fileId}/metadatos")
+  public IngestaMasivaEscrituracionService.ArchivoMetadatos metadatosArchivo(
+      @PathVariable UUID batchId,
+      @PathVariable("itemId") String clientRowId,
+      @PathVariable String fileId) {
+    PermisoExpediente.leer(authorization);
+    return ingesta.metadatosArchivo(batchId, clientRowId, fileId);
+  }
+
+  public record SepararArchivoRequest(List<ParteSeparada> partes) {}
+
+  public record ParteSeparada(int desde, int hasta, String codigoTipo) {}
 
   @PostMapping("/{batchId}/items/{itemId}/vaciar-archivos")
   public LoteStatus vaciarArchivos(

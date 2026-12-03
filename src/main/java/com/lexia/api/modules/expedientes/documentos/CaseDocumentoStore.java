@@ -98,7 +98,7 @@ public class CaseDocumentoStore {
     ExpedienteSeguimientoService nombres = seguimiento.getIfAvailable();
     Map<UUID, String> autores = new java.util.HashMap<>();
     for (LegalDocument doc :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(
+        documentosActivos(
             ctx.caseId(), ctx.tenantId())) {
       DocumentVersion version = latest(doc.getId(), ctx.tenantId());
       long bytes = version == null ? 0 : storage.size(version.getStorageKey());
@@ -129,7 +129,7 @@ public class CaseDocumentoStore {
   public Map<String, String> descripcionesOtro(CaseFileContext ctx) {
     Map<String, String> out = new java.util.LinkedHashMap<>();
     for (LegalDocument doc :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(
+        documentosActivos(
             ctx.caseId(), ctx.tenantId())) {
       if (LegalDocument.TIPO_OTRO.equals(doc.getDocType())
           && StringUtils.hasText(doc.getDescripcionTipo())) {
@@ -158,7 +158,7 @@ public class CaseDocumentoStore {
     // Físico = un solo PDF: si ya hay, reemplaza (regularización / re-carga).
     if (ctx.ingestionMode().isFisicoEscaneado()) {
       List<LegalDocument> existentes =
-          documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(
+          documentosActivos(
               ctx.caseId(), ctx.tenantId());
       if (!existentes.isEmpty()) {
         return reemplazar(
@@ -200,7 +200,7 @@ public class CaseDocumentoStore {
   public Map<String, UUID> comparecientesPorDocumento(CaseFileContext ctx) {
     Map<String, UUID> out = new java.util.LinkedHashMap<>();
     for (LegalDocument doc :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(
+        documentosActivos(
             ctx.caseId(), ctx.tenantId())) {
       if (doc.getComparecienteId() != null) {
         out.put(doc.getId().toString(), doc.getComparecienteId());
@@ -476,7 +476,7 @@ public class CaseDocumentoStore {
   public List<DocumentoOcrResultadoDTO> listarOcr(CaseFileContext ctx) {
     Map<String, String> names = new LinkedHashMap<>();
     for (LegalDocument doc :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(
+        documentosActivos(
             ctx.caseId(), ctx.tenantId())) {
       names.put(doc.getId().toString(), doc.getName());
     }
@@ -586,6 +586,24 @@ public class CaseDocumentoStore {
   }
 
   /** @param fijadoPorUsuario MANUAL o tipo previo a la clasificación automática. */
+  /** Archiva el original tras separarlo: sigue en almacenamiento, sale de listados y OCR. */
+  @Transactional
+  public void archivar(CaseFileContext ctx, String idDocumento, UUID userId) {
+    LegalDocument doc = requireDoc(ctx, idDocumento);
+    doc.archivar(userId);
+    documents.save(doc);
+    ocrRows
+        .findByIdExpedienteAndIdDocumento(ctx.caseId().toString(), doc.getId().toString())
+        .ifPresent(ocrRows::delete);
+  }
+
+  /** Documentos vigentes: sin borrar y sin archivar (originales de un PDF separado). */
+  private List<LegalDocument> documentosActivos(UUID caseId, UUID tenantId) {
+    return documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtAsc(caseId, tenantId).stream()
+        .filter(doc -> !doc.isArchivado())
+        .toList();
+  }
+
   public record ClasificacionActual(String docType, boolean fijadoPorUsuario) {}
 
   public record CaseFileContext(
