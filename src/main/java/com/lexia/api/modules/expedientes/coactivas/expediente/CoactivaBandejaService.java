@@ -153,7 +153,8 @@ public class CoactivaBandejaService {
         expedientes.contarConEtapaSugerida(tenantId));
   }
 
-  private static Specification<CoactivaExpediente> specification(UUID tenantId, Filtro filtro) {
+  /** Mismo filtro que la bandeja; lo reutiliza la matriz descargable. */
+  public static Specification<CoactivaExpediente> specification(UUID tenantId, Filtro filtro) {
     return (root, query, cb) -> {
       List<Predicate> predicates = new ArrayList<>();
       predicates.add(cb.equal(root.get("tenantId"), tenantId));

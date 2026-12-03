@@ -74,6 +74,10 @@ public class CoactivaMedida implements Persistable<UUID> {
     this.isNew = false;
   }
 
+  public UUID getExpedienteId() {
+    return expedienteId;
+  }
+
   public String getTipo() {
     return tipo;
   }
