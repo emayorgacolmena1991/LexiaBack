@@ -25,6 +25,7 @@ import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.PromoverBorradorReq
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.ActualizarTipoRequest;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.DocumentoCargadoDTO;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.DocumentoOcrResultadoDTO;
+import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.TipoPermitidoDTO;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoService;
 import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcr;
 import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcrRepository;
@@ -820,6 +821,11 @@ public class IngestaMasivaEscrituracionService {
       archivo.confianza = 0;
       archivo.legible = false;
     }
+  }
+
+  /** Catálogo de tipos para clasificar antes de crear el lote (sin expediente). */
+  public List<TipoPermitidoDTO> tiposDeProducto(String productCode, String canton) {
+    return carga.tiposDeProducto(productCode, canton);
   }
 
   public LotesPageDto listarLotes(

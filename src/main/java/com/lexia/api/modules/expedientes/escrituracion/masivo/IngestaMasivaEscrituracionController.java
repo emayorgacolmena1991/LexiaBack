@@ -14,6 +14,7 @@ import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.ResumenLote;
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.ReclasificacionLoteResponse;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.ActualizarTipoRequest;
+import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.TipoPermitidoDTO;
 import com.lexia.api.modules.expedientes.documentos.SeparadorPdf;
 import com.lexia.api.modules.identity.AuthorizationService;
 import jakarta.validation.Valid;
@@ -64,6 +65,14 @@ public class IngestaMasivaEscrituracionController {
       @RequestParam(required = false) String q) {
     PermisoExpediente.leer(authorization);
     return ingesta.listarLotes(page, size, status, producto, canton, q);
+  }
+
+  /** Tipos para clasificar antes de crear el lote: catálogo completo más requisitos del producto. */
+  @GetMapping("/tipos")
+  public List<TipoPermitidoDTO> tiposDeProducto(
+      @RequestParam String productCode, @RequestParam(required = false) String canton) {
+    PermisoExpediente.leer(authorization);
+    return ingesta.tiposDeProducto(productCode, canton);
   }
 
   @GetMapping("/lotes/{batchId}")

@@ -166,6 +166,18 @@ public class CargaDocumentoService {
    * completo de escrituración del tenant más los requisitos del producto, no solo estos. OTRO no va
    * en la lista (siempre se acepta, con descripción).
    */
+  /**
+   * Mismo catálogo que {@link #tiposPermitidos} para clasificar antes de crear el expediente (lote):
+   * catálogo del tenant más requisitos del producto y cantón. Sin producto, lista vacía.
+   */
+  public List<TipoPermitidoDTO> tiposDeProducto(String productCode, String canton) {
+    if (!StringUtils.hasText(productCode)) {
+      return List.of();
+    }
+    return tiposDe(
+        AuthContext.require().tenantId(), productCode.trim(), canton, IngestionMode.DIGITAL_SEPARADO, null);
+  }
+
   public List<TipoPermitidoDTO> tiposPermitidos(String idExpediente) {
     CaseDocumentoStore.CaseFileContext official = caseDocs.context(idExpediente);
     if (official != null) {
