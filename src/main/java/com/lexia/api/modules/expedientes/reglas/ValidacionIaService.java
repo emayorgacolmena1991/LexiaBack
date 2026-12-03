@@ -8,7 +8,13 @@ import com.lexia.api.modules.ia.llm.ExpedienteCompletoLlmService.Ejecucion;
 import com.lexia.api.modules.ia.llm.AnalisisDocumentoService.ExtraccionExpedienteCompleto;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Dictamen;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Observacion;
+import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.DocumentoOcrResultadoDTO;
+import com.lexia.api.modules.expedientes.documentos.CargaDocumentoService;
+import com.lexia.api.modules.expedientes.documentos.LegalDocument;
 import com.lexia.api.modules.ia.ocr.OcrExpedienteTexto;
+import com.lexia.api.modules.ia.ocr.OcrExpedienteTexto.DocOcr;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.lexia.api.modules.ia.ocr.OcrSessionCacheService;
 import com.lexia.api.modules.ia.ocr.OcrSessionCacheService.OcrFileResult;
 import java.util.ArrayList;
@@ -43,6 +49,13 @@ public class ValidacionIaService {
   private final TitleStudyRepository titleStudies;
   private final TitleObservationRepository titleObservations;
 
+  private ObjectProvider<CargaDocumentoService> carga;
+
+  @Autowired(required = false)
+  void setCarga(ObjectProvider<CargaDocumentoService> carga) {
+    this.carga = carga;
+  }
+
   public ValidacionIaService(
       OcrSessionCacheService cache,
       ExpedienteCompletoLlmService llm,
@@ -58,6 +71,23 @@ public class ValidacionIaService {
     this.titleObservations = titleObservations;
   }
 
+  /** Reconstruye el texto OCR desde ocr-resultados cuando la caché de sesión ya expiró. */
+  private String desdeOcrDelBorrador(String id) {
+    CargaDocumentoService svc = carga == null ? null : carga.getIfAvailable();
+    if (svc == null) {
+      return "";
+    }
+    List<DocOcr> docs =
+        svc.listarOcrResultados(id).stream()
+            .filter(r -> r != null && StringUtils.hasText(r.textoOcr()))
+            .filter(r -> !LegalDocument.esSoloSoporte(r.tipoDocumento()))
+            .map(
+                (DocumentoOcrResultadoDTO r) ->
+                    new DocOcr(r.idDocumento(), r.tipoDocumento(), r.nombreOriginal(), r.textoOcr()))
+            .toList();
+    return OcrExpedienteTexto.documentos(docs);
+  }
+
   public ResultadoCotejoDTO validarExpediente(String idExpediente) {
     if (!StringUtils.hasText(idExpediente)) {
       throw ApiException.badRequest("idExpediente requerido.");
@@ -69,6 +99,9 @@ public class ValidacionIaService {
       return persistido;
     }
     String content = OcrExpedienteTexto.paraClaude(cache, List.of(id));
+    if (!StringUtils.hasText(content)) {
+      content = desdeOcrDelBorrador(id);
+    }
     if (!StringUtils.hasText(content)) {
       throw ApiException.notFound("Caché OCR no encontrada o expirada para idExpediente=" + id);
     }

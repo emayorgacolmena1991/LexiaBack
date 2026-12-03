@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,8 +35,8 @@ class FailoverAnalisisDocumentoServiceTest {
 
   @BeforeEach
   void setUp() {
-    when(claudeProvider.getIfAvailable()).thenReturn(claude);
-    when(geminiProvider.getIfAvailable()).thenReturn(gemini);
+    lenient().when(claudeProvider.getIfAvailable()).thenReturn(claude);
+    lenient().when(geminiProvider.getIfAvailable()).thenReturn(gemini);
     service = new FailoverAnalisisDocumentoService(claudeProvider, geminiProvider, "claude", true);
   }
 
@@ -80,7 +81,33 @@ class FailoverAnalisisDocumentoServiceTest {
     assertTrue(
         ProveedorIaErrores.admiteFailoverProveedor(
             "Your credit balance is too low to access the Anthropic API"));
-    assertFalse(ProveedorIaErrores.admiteFailoverProveedor("invalid api key"));
+    assertTrue(ProveedorIaErrores.admiteFailoverProveedor("invalid api key"));
+    assertTrue(
+        ProveedorIaErrores.admiteFailoverProveedor(
+            "modelo=claude-sonnet-5 HTTP 401: {\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}"));
     assertTrue(ProveedorIaErrores.admiteFailoverProveedor("rate limit exceeded"));
+    assertFalse(ProveedorIaErrores.admiteFailoverProveedor("campo inexistente en el esquema"));
+  }
+
+  @Test
+  void conmutaAGeminiCuandoClaudeRechazaLaClave() {
+    when(claude.isConfigured()).thenReturn(true);
+    when(gemini.isConfigured()).thenReturn(true);
+    when(claude.procesarExpedienteCompleto(eq("ocr"), eq("sys")))
+        .thenReturn(
+            ExtraccionExpedienteCompleto.error(
+                "modelo=claude-sonnet-5 HTTP 401: invalid x-api-key"));
+    when(gemini.procesarExpedienteCompleto(eq("ocr"), eq("sys")))
+        .thenReturn(
+            ExtraccionExpedienteCompleto.ok(
+                new ProcesarExpedienteCompletoPayload(
+                    List.of(),
+                    new DatosExtraidos(null, null, null),
+                    new Dictamen("APPROVED", "ok", List.of()))));
+
+    ExtraccionExpedienteCompleto resultado = service.procesarExpedienteCompleto("ocr", "sys");
+
+    assertEquals("OK", resultado.estado());
+    verify(gemini).procesarExpedienteCompleto("ocr", "sys");
   }
 }

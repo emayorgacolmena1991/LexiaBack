@@ -113,7 +113,8 @@ public final class ProveedorIaErrores {
   /** Si conviene intentar el otro proveedor LLM (p. ej. créditos agotados en el primario). */
   public static boolean admiteFailoverProveedor(String motivoTecnico) {
     Clasificacion c = clasificar(motivoTecnico);
-    return c.falloProveedor() && !"PROVEEDOR_CONFIGURACION".equals(c.codigo());
+    // Incluye 401/clave inválida (PROVEEDOR_CONFIGURACION): una clave caída de un proveedor no debe bloquear al otro.
+    return c.falloProveedor();
   }
 
   private static String recortarAdmin(String raw) {

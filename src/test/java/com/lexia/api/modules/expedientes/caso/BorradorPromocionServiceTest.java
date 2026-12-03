@@ -75,6 +75,42 @@ class BorradorPromocionServiceTest {
   }
 
   @Test
+  void promocionTomaNombreEIdentificacionDelComprador() {
+    com.lexia.api.modules.expedientes.comparecientes.Compareciente comprador =
+        org.mockito.Mockito.mock(com.lexia.api.modules.expedientes.comparecientes.Compareciente.class);
+    when(comprador.parteEnum())
+        .thenReturn(com.lexia.api.modules.expedientes.comparecientes.RolCompareciente.Parte.COMPRADORA);
+    when(comprador.getNombres()).thenReturn("PEÑAFIEL TORRES ANDREA CAROLINA");
+    when(comprador.getIdentificacion()).thenReturn("0926118472");
+    @SuppressWarnings("unchecked")
+    ObjectProvider<com.lexia.api.modules.expedientes.comparecientes.ComparecientesService> provider =
+        org.mockito.Mockito.mock(ObjectProvider.class);
+    com.lexia.api.modules.expedientes.comparecientes.ComparecientesService compSvc =
+        org.mockito.Mockito.mock(com.lexia.api.modules.expedientes.comparecientes.ComparecientesService.class);
+    when(provider.getIfAvailable()).thenReturn(compSvc);
+    when(compSvc.filas(TENANT, DRAFT)).thenReturn(java.util.List.of(comprador));
+    service.setComparecientes(provider);
+
+    when(legalCases.findByIdAndTenantIdAndDeletedAtIsNull(DRAFT, TENANT)).thenReturn(Optional.empty());
+    when(borradores.find(DRAFT, TENANT))
+        .thenReturn(
+            Optional.of(
+                ExpedienteBorrador.loaded(
+                    DRAFT, TENANT, null, "VIV_HIPOTECADA_BIESS", "DAULE", "DIGITAL_SEPARADO")));
+    when(caseServices.getIfAvailable()).thenReturn(caseService);
+    when(caseService.createCase(any())).thenReturn(detail(OFFICIAL));
+
+    service.promover(new PromoverBorradorRequest(DRAFT, null, null, null, null, null, null, null, null));
+
+    org.mockito.ArgumentCaptor<ExpedienteDtos.CreateCaseRequest> captor =
+        org.mockito.ArgumentCaptor.forClass(ExpedienteDtos.CreateCaseRequest.class);
+    verify(caseService).createCase(captor.capture());
+    assertEquals("PEÑAFIEL TORRES ANDREA CAROLINA", captor.getValue().subject());
+    assertEquals("PEÑAFIEL TORRES ANDREA CAROLINA", captor.getValue().clientName());
+    assertEquals("0926118472", captor.getValue().identification());
+  }
+
+  @Test
   void segundaPromocionNoDuplicaExpediente() {
     ExpedienteBorrador row =
         ExpedienteBorrador.loaded(DRAFT, TENANT, null, "VIV_HIPOTECADA_BIESS", "DAULE", "DIGITAL_SEPARADO");

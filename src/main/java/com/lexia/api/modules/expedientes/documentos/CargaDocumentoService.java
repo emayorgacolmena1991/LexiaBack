@@ -946,7 +946,7 @@ public class CargaDocumentoService {
         idExpediente,
         "EN_PROCESAMIENTO_IA",
         3,
-        "Documentos enviados a extractor OCR Azure y motor Gemini");
+        "Documentos enviados a extractor OCR Azure");
   }
 
   public PrevalidacionDTO obtenerPrevalidacion(String idExpediente) {

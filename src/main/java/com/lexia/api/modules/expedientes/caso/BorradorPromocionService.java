@@ -5,6 +5,9 @@ import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.CaseDetailItem;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.CreateCaseRequest;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.PromoverBorradorRequest;
+import com.lexia.api.modules.expedientes.comparecientes.Compareciente;
+import com.lexia.api.modules.expedientes.comparecientes.ComparecientesService;
+import com.lexia.api.modules.expedientes.comparecientes.RolCompareciente;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorrador;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorradorStore;
 import java.util.UUID;
@@ -101,7 +104,8 @@ public class BorradorPromocionService {
       aplicarNumeroInstancia(draft.getPromotedCaseId(), extra);
       return draft.getPromotedCaseId();
     }
-    CaseDetailItem created = requireCases().createCase(toCreateRequest(draft, extra));
+    CaseDetailItem created =
+        requireCases().createCase(toCreateRequest(draft, extra, compradorDe(tenantId, draft.getId())));
     borradores.marcarPromovido(draft.getId(), tenantId, created.id());
     seguimiento.ifAvailable(service -> service.vincularBorrador(draft.getId().toString(), created.id()));
     if (condiciones != null) {
@@ -134,11 +138,29 @@ public class BorradorPromocionService {
     return cases;
   }
 
+  /** Primer comprador del borrador: su nombre e identificación se usan si la petición no los trae. */
+  private Compareciente compradorDe(UUID tenantId, UUID borradorId) {
+    ComparecientesService svc = comparecientes == null ? null : comparecientes.getIfAvailable();
+    if (svc == null) {
+      return null;
+    }
+    return svc.filas(tenantId, borradorId).stream()
+        .filter(c -> c.parteEnum() == RolCompareciente.Parte.COMPRADORA)
+        .findFirst()
+        .orElse(null);
+  }
+
   private static CreateCaseRequest toCreateRequest(
-      ExpedienteBorrador draft, PromoverBorradorRequest extra) {
+      ExpedienteBorrador draft, PromoverBorradorRequest extra, Compareciente comprador) {
     String product = text(draft.getProductCode());
-    String subject = first(extra == null ? null : extra.subject(), product, "Escrituración BIESS");
-    String client = first(extra == null ? null : extra.clientName(), subject);
+    String nombreComprador = comprador == null ? null : text(comprador.getNombres());
+    String subject =
+        first(extra == null ? null : extra.subject(), nombreComprador, "Escrituración BIESS");
+    String client = first(extra == null ? null : extra.clientName(), nombreComprador, subject);
+    String identificacion =
+        first(
+            extra == null ? null : extra.identification(),
+            comprador == null ? null : comprador.getIdentificacion());
     String operation =
         first(
             extra == null ? null : extra.operationTypeCode(),
@@ -148,7 +170,7 @@ public class BorradorPromocionService {
         "Escrituración",
         "EJD",
         client,
-        extra == null ? null : blankToNull(extra.identification()),
+        identificacion,
         extra == null ? null : blankToNull(extra.stage()),
         extra == null ? null : blankToNull(extra.priority()),
         extra == null ? null : blankToNull(extra.participants()),
