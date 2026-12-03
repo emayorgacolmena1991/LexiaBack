@@ -13,12 +13,16 @@ import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.LotesPageDto;
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.ResumenLote;
 import com.lexia.api.modules.expedientes.escrituracion.masivo.IngestaMasivaDtos.ReclasificacionLoteResponse;
+import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.ActualizarTipoRequest;
 import com.lexia.api.modules.expedientes.documentos.SeparadorPdf;
 import com.lexia.api.modules.identity.AuthorizationService;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -202,5 +206,48 @@ public class IngestaMasivaEscrituracionController {
       @RequestBody ConfirmarLoteRequest request) {
     PermisoExpediente.escribir(authorization);
     return ResponseEntity.ok(ingesta.confirmarLote(batchId, request.confirmadoPor()));
+  }
+
+  @PatchMapping("/{batchId}/por-revisar")
+  public ResponseEntity<LoteStatus> marcarPorRevisar(@PathVariable UUID batchId) {
+    PermisoExpediente.escribir(authorization);
+    return ResponseEntity.ok(ingesta.marcarPorRevisar(batchId));
+  }
+
+  @PostMapping("/{batchId}/duplicar")
+  public ResponseEntity<LoteStatus> duplicarLote(@PathVariable UUID batchId) {
+    PermisoExpediente.escribir(authorization);
+    return ResponseEntity.status(HttpStatus.CREATED).body(ingesta.duplicarLote(batchId));
+  }
+
+  @DeleteMapping("/{batchId}")
+  public ResponseEntity<Void> eliminarLote(@PathVariable UUID batchId) {
+    PermisoExpediente.escribir(authorization);
+    ingesta.eliminarLote(batchId);
+    return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/{batchId}/exportar")
+  public ResponseEntity<byte[]> exportarLote(@PathVariable UUID batchId) {
+    PermisoExpediente.leer(authorization);
+    String nombre = "resumen-lote-" + batchId.toString().substring(0, 8) + ".xlsx";
+    return ResponseEntity.ok()
+        .contentType(
+            MediaType.parseMediaType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            ContentDisposition.attachment().filename(nombre).build().toString())
+        .body(ingesta.exportarResumen(batchId));
+  }
+
+  @PatchMapping("/{batchId}/items/{itemId}/archivos/{fileId}/tipo")
+  public ResponseEntity<LoteStatus> reclasificarArchivo(
+      @PathVariable UUID batchId,
+      @PathVariable String itemId,
+      @PathVariable String fileId,
+      @Valid @RequestBody ActualizarTipoRequest request) {
+    PermisoExpediente.escribir(authorization);
+    return ResponseEntity.ok(ingesta.reclasificarArchivo(batchId, itemId, fileId, request));
   }
 }

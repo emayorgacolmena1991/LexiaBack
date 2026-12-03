@@ -173,6 +173,37 @@ public class ComparecientesService {
     return listar(idExpediente);
   }
 
+  /**
+   * Tras reclasificar un documento a cédula o papeleta: lo liga por el número del OCR si coincide
+   * con un único compareciente. Si no hay coincidencia única o el tipo no es cédula, no cambia
+   * nada (no deshace vínculos manuales).
+   */
+  @Transactional
+  public void religarDocumento(String idExpediente, String idDocumento, String tipoNuevo) {
+    if (!TIPOS_CON_CEDULA.contains(tipoNuevo)) {
+      return;
+    }
+    ContextoExpediente ctx = carga.contexto(idExpediente);
+    String texto =
+        carga.listarOcrResultados(idExpediente).stream()
+            .filter(r -> r != null && idDocumento.equals(r.idDocumento()))
+            .map(DocumentoOcrResultadoDTO::textoOcr)
+            .filter(java.util.Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    if (texto == null) {
+      return;
+    }
+    Set<String> cedulas = new HashSet<>(cedulasValidas(texto));
+    List<Compareciente> coinciden =
+        filas(ctx.tenantId(), ctx.expedienteId()).stream()
+            .filter(c -> c.getIdentificacion() != null && cedulas.contains(c.getIdentificacion()))
+            .toList();
+    if (coinciden.size() == 1) {
+      carga.ligarCompareciente(idExpediente, idDocumento, coinciden.get(0).getId());
+    }
+  }
+
   // ---------------------------------------------------------------- IA y promoción
 
   /**

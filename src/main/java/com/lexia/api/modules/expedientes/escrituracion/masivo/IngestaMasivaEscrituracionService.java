@@ -99,6 +99,8 @@ public class IngestaMasivaEscrituracionService {
   private static final Logger LOG = LoggerFactory.getLogger(IngestaMasivaEscrituracionService.class);
   private static final int MAX_FILAS = 30;
   private static final int TEXTO_PREVIEW = 1500;
+  /** Validar un expediente (pasar a verde) exige motivo de al menos este largo. */
+  static final int MOTIVO_VALIDACION_MIN = 10;
 
   private final CargaDocumentoService carga;
   private final CaseDocumentoStore casos;
@@ -118,6 +120,7 @@ public class IngestaMasivaEscrituracionService {
   private final BatchEventPublisherService ssePublisher;
   private final IngestaLoteNotificacionService loteNotificaciones;
   private final AuditEventRepository auditEvents;
+  private final ComparecientesService comparecientes;
 
   /** Cada job lo corre la instancia que lo encoló: los archivos están en su disco local. */
   @Value("${lexia.worker.id}")
@@ -141,8 +144,10 @@ public class IngestaMasivaEscrituracionService {
       ProveedorIaAlertasService proveedorIaAlertas,
       BatchEventPublisherService ssePublisher,
       IngestaLoteNotificacionService loteNotificaciones,
-      AuditEventRepository auditEvents) {
+      AuditEventRepository auditEvents,
+      ComparecientesService comparecientes) {
     this.auditEvents = auditEvents;
+    this.comparecientes = comparecientes;
     this.carga = carga;
     this.casos = casos;
     this.borradores = borradores;
@@ -240,6 +245,7 @@ public class IngestaMasivaEscrituracionService {
           }
         }
         Archivo archivo = Archivo.nuevo(doc.idDocumento(), doc.nombreOriginal(), tipo);
+        medir(archivo, carga.requireStoredDoc(sesion, doc.idDocumento()).bytes());
         huboCambios |=
             mutarFila(
                 lote.id,
@@ -539,11 +545,13 @@ public class IngestaMasivaEscrituracionService {
 
     final String docId;
     final String nombre;
+    final byte[] contenido;
     if (StringUtils.hasText(targetId)) {
       carga.borrarOcr(sesion, targetId);
       StoredDoc replaced = carga.reemplazarArchivoOcr(sesion, targetId, file, tipo);
       docId = replaced.idDocumento();
       nombre = replaced.nombreOriginal();
+      contenido = replaced.bytes();
     } else {
       DocumentoCargadoDTO doc = carga.subir(sesion, file);
       if (!IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode)) {
@@ -551,7 +559,10 @@ public class IngestaMasivaEscrituracionService {
       }
       docId = doc.idDocumento();
       nombre = doc.nombreOriginal();
+      contenido = carga.requireStoredDoc(sesion, docId).bytes();
     }
+    Archivo nuevo = Archivo.nuevo(docId, nombre, tipo);
+    medir(nuevo, contenido);
 
     synchronized (fila) {
       fila.archivos.removeIf(archivo -> esFalloSubida(archivo));
@@ -559,7 +570,7 @@ public class IngestaMasivaEscrituracionService {
         String id = targetId;
         fila.archivos.removeIf(archivo -> id.equals(archivo.fileId));
       }
-      fila.archivos.add(Archivo.nuevo(docId, nombre, tipo));
+      fila.archivos.add(nuevo);
       fila.ocrEstado = "PROCESANDO";
       fila.semaforo = "GRIS";
       fila.iaEstado = "PENDIENTE";
@@ -598,7 +609,9 @@ public class IngestaMasivaEscrituracionService {
       SeparadorPdf.Parte parte = partes.get(i);
       String nombre = nombreParte(origen.nombreOriginal(), i + 1, parte.desde(), parte.hasta());
       DocumentoCargadoDTO doc = carga.subirParte(sesion, nombre, piezas.get(i), parte.codigoTipo());
-      nuevos.add(Archivo.nuevo(doc.idDocumento(), doc.nombreOriginal(), parte.codigoTipo().trim()));
+      Archivo parteArchivo = Archivo.nuevo(doc.idDocumento(), doc.nombreOriginal(), parte.codigoTipo().trim());
+      medir(parteArchivo, piezas.get(i));
+      nuevos.add(parteArchivo);
     }
     carga.archivar(sesion, origenId);
     carga.borrarOcr(sesion, origenId);
@@ -643,13 +656,19 @@ public class IngestaMasivaEscrituracionService {
     if (fila.expedienteId == null) {
       throw ApiException.badRequest("La fila no tiene expediente.");
     }
-    StoredDoc doc = carga.requireStoredDoc(fila.expedienteId.toString(), fileId.trim());
-    byte[] bytes = doc.bytes() == null ? new byte[0] : doc.bytes();
-    Integer paginas = null;
-    try {
-      paginas = SeparadorPdf.paginas(bytes);
-    } catch (ApiException noEsPdf) {
-      paginas = null;
+    Archivo archivo = archivoDe(fila, fileId.trim());
+    Integer paginas;
+    long tamano;
+    if (archivo != null && archivo.tamanoBytes != null) {
+      // Medido al subir o separar: sin cargar el PDF en cada consulta.
+      paginas = archivo.paginas;
+      tamano = archivo.tamanoBytes;
+    } else {
+      // Lote anterior a la medición: se lee una vez por consulta y no se persiste (no cambia estado).
+      StoredDoc doc = carga.requireStoredDoc(fila.expedienteId.toString(), fileId.trim());
+      byte[] bytes = doc.bytes() == null ? new byte[0] : doc.bytes();
+      paginas = paginasSeguras(bytes);
+      tamano = bytes.length;
     }
     String cedula =
         carga.listarOcrResultados(fila.expedienteId.toString()).stream()
@@ -662,7 +681,22 @@ public class IngestaMasivaEscrituracionService {
             .filter(java.util.Objects::nonNull)
             .findFirst()
             .orElse(null);
-    return new ArchivoMetadatos(fileId.trim(), paginas, bytes.length, cedula);
+    return new ArchivoMetadatos(fileId.trim(), paginas, tamano, cedula);
+  }
+
+  private static void medir(Archivo archivo, byte[] contenido) {
+    byte[] bytes = contenido == null ? new byte[0] : contenido;
+    archivo.tamanoBytes = (long) bytes.length;
+    archivo.paginas = paginasSeguras(bytes);
+  }
+
+  /** null si el contenido no es un PDF legible: el archivo sigue siendo válido, solo sin páginas. */
+  private static Integer paginasSeguras(byte[] contenido) {
+    try {
+      return SeparadorPdf.paginas(contenido);
+    } catch (ApiException noEsPdf) {
+      return null;
+    }
   }
 
   /** cedula: primera cédula válida del OCR, solo en CEDULA y PAPELETA. */
@@ -966,8 +1000,9 @@ public class IngestaMasivaEscrituracionService {
   }
 
   public LoteStatus overrideExpediente(UUID batchId, UUID expedienteId, String motivo) {
-    if (motivo == null || motivo.trim().length() < 15) {
-      throw new IllegalArgumentException("El motivo debe tener al menos 15 caracteres.");
+    if (motivo == null || motivo.trim().length() < MOTIVO_VALIDACION_MIN) {
+      throw ApiException.badRequest(
+          "El motivo debe tener al menos " + MOTIVO_VALIDACION_MIN + " caracteres.");
     }
     AuthPrincipal principal = AuthContext.require();
     Lote lote = require(batchId);
@@ -1000,6 +1035,7 @@ public class IngestaMasivaEscrituracionService {
                           }
                         }
                       }
+                      exigirValidable(antes.stream().map(r -> r[1]).toList());
                       try (PreparedStatement update =
                           connection.prepareStatement(
                               """
@@ -1056,6 +1092,9 @@ public class IngestaMasivaEscrituracionService {
     if (actualizadas[0] == 0) {
       throw ApiException.notFound("Expediente no encontrado en el lote.");
     }
+    auditEvents.save(
+        AuditEvent.of(
+            tenant, principal.userId(), "EXPEDIENTE_VALIDADO", "EXPEDIENTE", expedienteId, "OK", null, null));
     emitirLoteActualizado(tenant, batchId);
     Lote fresh = cargar(tenant, batchId);
     if (fresh == null) {
@@ -1106,6 +1145,269 @@ public class IngestaMasivaEscrituracionService {
       throw ApiException.notFound("Lote de ingesta no encontrado.");
     }
     return snapshot(fresh);
+  }
+
+  /** Acción inversa de confirmar: el lote vuelve a «Por revisar» (BORRADOR). Idempotente. */
+  public LoteStatus marcarPorRevisar(UUID batchId) {
+    AuthPrincipal principal = AuthContext.require();
+    Lote lote = require(batchId);
+    UUID tenant = lote.tenantId != null ? lote.tenantId : principal.tenantId();
+    int[] cambios = new int[1];
+    tx.executeWithoutResult(
+        status ->
+            entityManager
+                .unwrap(Session.class)
+                .doWork(
+                    connection -> {
+                      aplicarTenant(connection, tenant);
+                      try (PreparedStatement update =
+                          connection.prepareStatement(
+                              """
+                              UPDATE app.ingesta_lote
+                              SET status_revision = 'BORRADOR', confirmado_por = NULL, confirmado_at = NULL
+                              WHERE id = ? AND tenant_id = ? AND status_revision = 'CONFIRMADO' AND deleted_at IS NULL
+                              """)) {
+                        update.setObject(1, batchId);
+                        update.setObject(2, tenant);
+                        cambios[0] = update.executeUpdate();
+                      }
+                    }));
+    if (cambios[0] > 0) {
+      auditEvents.save(
+          AuditEvent.of(tenant, principal.userId(), "LOTE_POR_REVISAR", "LOTE", batchId, "OK", null, null));
+    }
+    return snapshot(cargarOCorte(tenant, batchId));
+  }
+
+  /** Lote nuevo en BORRADOR con las mismas filas (producto, cantón, modo), sin NIP, archivos ni OCR. */
+  public LoteStatus duplicarLote(UUID batchId) {
+    AuthPrincipal principal = AuthContext.require();
+    Lote origen = require(batchId);
+    List<FilaRequest> filas = new ArrayList<>();
+    for (Fila fila : origen.filas) {
+      filas.add(
+          new FilaRequest(
+              fila.clientRowId, null, fila.productCode, fila.canton, fila.ingestionMode));
+    }
+    LoteStatus nuevo = crear(new CrearLoteRequest(filas));
+    auditEvents.save(
+        AuditEvent.of(
+            principal.tenantId(),
+            principal.userId(),
+            "LOTE_DUPLICADO",
+            "LOTE",
+            nuevo.batchId(),
+            "OK",
+            null,
+            null));
+    return nuevo;
+  }
+
+  /**
+   * Borrado lógico. Bloquea: lote CONFIRMADO, OCR/IA en cola o en curso, y expedientes ya fuera de
+   * DRAFT (promovidos). No toca los borradores ni los expedientes del lote.
+   */
+  public void eliminarLote(UUID batchId) {
+    AuthPrincipal principal = AuthContext.require();
+    Lote lote = require(batchId);
+    UUID tenant = lote.tenantId != null ? lote.tenantId : principal.tenantId();
+    int[] enCurso = new int[1];
+    int[] promovidos = new int[1];
+    String[] estado = new String[1];
+    tx.executeWithoutResult(
+        status ->
+            entityManager
+                .unwrap(Session.class)
+                .doWork(
+                    connection -> {
+                      aplicarTenant(connection, tenant);
+                      try (PreparedStatement select =
+                          connection.prepareStatement(
+                              """
+                              SELECT l.status_revision,
+                                (SELECT count(*) FROM app.ingesta_item i
+                                  WHERE i.lote_id = l.id AND i.tenant_id = l.tenant_id
+                                    AND i.estado IN ('PENDIENTE','EN_PROCESO')),
+                                (SELECT count(*) FROM app.ingesta_item i
+                                   JOIN app.legal_case c ON c.id = i.expediente_id AND c.tenant_id = i.tenant_id
+                                  WHERE i.lote_id = l.id AND i.tenant_id = l.tenant_id
+                                    AND c.status <> 'DRAFT')
+                              FROM app.ingesta_lote l
+                              WHERE l.id = ? AND l.tenant_id = ? AND l.deleted_at IS NULL
+                              """)) {
+                        select.setObject(1, batchId);
+                        select.setObject(2, tenant);
+                        try (ResultSet rs = select.executeQuery()) {
+                          if (!rs.next()) {
+                            throw ApiException.notFound("Lote de ingesta no encontrado.");
+                          }
+                          estado[0] = rs.getString(1);
+                          enCurso[0] = rs.getInt(2);
+                          promovidos[0] = rs.getInt(3);
+                        }
+                      }
+                    }));
+    exigirEliminable(
+        estado[0], enCurso[0], jobs.enColaDelLote(tenant, batchId).encolados(), promovidos[0]);
+    tx.executeWithoutResult(
+        status ->
+            entityManager
+                .unwrap(Session.class)
+                .doWork(
+                    connection -> {
+                      aplicarTenant(connection, tenant);
+                      try (PreparedStatement update =
+                          connection.prepareStatement(
+                              """
+                              UPDATE app.ingesta_lote
+                              SET deleted_at = NOW(), deleted_by = ?
+                              WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+                              """)) {
+                        update.setObject(1, principal.userId());
+                        update.setObject(2, batchId);
+                        update.setObject(3, tenant);
+                        if (update.executeUpdate() == 0) {
+                          throw ApiException.notFound("Lote de ingesta no encontrado.");
+                        }
+                      }
+                    }));
+    auditEvents.save(
+        AuditEvent.of(tenant, principal.userId(), "LOTE_ELIMINADO", "LOTE", batchId, "OK", null, null));
+  }
+
+  /** Regla de borrado lógico de un lote. Un lote promovido es el que tiene expedientes fuera de DRAFT. */
+  static void exigirEliminable(String estado, int enCurso, int encolados, int promovidos) {
+    if ("CONFIRMADO".equals(estado)) {
+      throw new ApiException(
+          HttpStatus.CONFLICT, "LOTE_CONFIRMADO", "No se puede eliminar un lote confirmado.");
+    }
+    if (enCurso > 0 || encolados > 0) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "LOTE_EN_PROCESO",
+          "El lote tiene procesos en curso. Espere a que terminen antes de eliminarlo.");
+    }
+    if (promovidos > 0) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "LOTE_CON_EXPEDIENTES_PROMOVIDOS",
+          "No se puede eliminar un lote con expedientes ya promovidos.");
+    }
+  }
+
+  /** Validar (pasar a verde) solo aplica a un expediente en rojo o en ámbar. */
+  static void exigirValidable(List<String> semaforosActuales) {
+    if (!semaforosActuales.isEmpty()
+        && semaforosActuales.stream().noneMatch(s -> "ROJO".equals(s) || "NARANJA".equals(s))) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "EXPEDIENTE_NO_VALIDABLE",
+          "Solo se valida un expediente en rojo o en ámbar.");
+    }
+  }
+
+  /** Excel con una fila por expediente. Sin confianza ni semáforo nuevos: lo que el lote ya tiene. */
+  public byte[] exportarResumen(UUID batchId) {
+    AuthPrincipal principal = AuthContext.require();
+    Lote lote = require(batchId);
+    UUID tenant = lote.tenantId != null ? lote.tenantId : principal.tenantId();
+    List<List<Object>> filas = new ArrayList<>();
+    for (Fila fila : lote.filas) {
+      long total = fila.archivos.size();
+      long ok = fila.archivos.stream().filter(a -> !esFalloSubida(a) && a.legible).count();
+      List<String> hallazgos = new ArrayList<>();
+      if (StringUtils.hasText(fila.observaciones)) {
+        hallazgos.add(fila.observaciones);
+      }
+      if (!fila.faltantes.isEmpty()) {
+        hallazgos.add("Faltan: " + String.join(", ", fila.faltantes));
+      }
+      filas.add(
+          List.of(
+              fila.codigo == null ? "" : fila.codigo,
+              fila.cliente == null ? "" : fila.cliente,
+              fila.productCode == null ? "" : fila.productCode,
+              fila.canton == null ? "" : fila.canton,
+              ok,
+              total,
+              fila.confianza,
+              fila.semaforo == null ? "" : fila.semaforo,
+              String.join(" · ", hallazgos)));
+    }
+    auditEvents.save(
+        AuditEvent.of(tenant, principal.userId(), "LOTE_EXPORTADO", "LOTE", batchId, "OK", null, null));
+    return ResumenLoteXlsx.escribir(
+        List.of(
+            "Código",
+            "Titular",
+            "Producto",
+            "Cantón",
+            "PDF ok",
+            "PDF total",
+            "Confianza",
+            "Semáforo",
+            "Hallazgos"),
+        filas);
+  }
+
+  /**
+   * Reclasifica un archivo de la fila. El tipo lo valida el catálogo del producto (carga); después
+   * se re-ligan los comparecientes por cédula y se recalcula la completitud de la fila.
+   */
+  public LoteStatus reclasificarArchivo(
+      UUID batchId, String clientRowId, String fileId, ActualizarTipoRequest body) {
+    if (!StringUtils.hasText(fileId)) {
+      throw ApiException.badRequest("fileId es obligatorio.");
+    }
+    AuthPrincipal principal = AuthContext.require();
+    Lote lote = require(batchId);
+    UUID tenant = lote.tenantId != null ? lote.tenantId : principal.tenantId();
+    Fila fila = fila(lote, clientRowId);
+    exigirGestionArchivos(fila);
+    if (IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode)) {
+      throw ApiException.badRequest("En modo físico escaneado el tipo del documento es fijo.");
+    }
+    String docId = fileId.trim();
+    if (archivoDe(fila, docId) == null) {
+      throw ApiException.notFound("Archivo no encontrado en la fila.");
+    }
+    String sesion = exigirExpediente(fila);
+    String codigo = body.codigoTipoDocumento().trim();
+    carga.actualizarTipo(sesion, docId, new ActualizarTipoRequest(codigo, body.descripcion()));
+    mutarFila(
+        lote.id,
+        tenant,
+        clientRowId,
+        actual -> {
+          Archivo archivo = archivoDe(actual, docId);
+          if (archivo == null) {
+            return false;
+          }
+          archivo.tipo = codigo;
+          actual.faltantes = documentosFaltantes(tenant, actual);
+          return true;
+        });
+    comparecientes.religarDocumento(sesion, docId, codigo);
+    auditEvents.save(
+        AuditEvent.of(
+            tenant,
+            principal.userId(),
+            "DOCUMENTO_RECLASIFICADO",
+            "EXPEDIENTE",
+            fila.expedienteId,
+            "OK",
+            null,
+            null));
+    emitirLoteActualizado(tenant, lote.id);
+    return snapshot(cargarOCorte(tenant, batchId));
+  }
+
+  private Lote cargarOCorte(UUID tenant, UUID batchId) {
+    Lote fresh = cargar(tenant, batchId);
+    if (fresh == null) {
+      throw ApiException.notFound("Lote de ingesta no encontrado.");
+    }
+    return fresh;
   }
 
   /**
@@ -2604,6 +2906,8 @@ public class IngestaMasivaEscrituracionService {
     private long ocrDuracionMs;
     private long iaInicioMs;
     private final List<Archivo> archivos = new ArrayList<>();
+    /** Requisitos obligatorios del producto y cantón que aún no tienen documento. */
+    private List<String> faltantes = new ArrayList<>();
 
     private Fila() {
       this.clientRowId = null;
@@ -2646,6 +2950,7 @@ public class IngestaMasivaEscrituracionService {
         semaforo = "ROJO";
         return;
       }
+      this.faltantes = faltantes == null ? new ArrayList<>() : new ArrayList<>(faltantes);
       if (faltantes != null && !faltantes.isEmpty()) {
         if (!"ROJO".equals(color)) {
           color = "NARANJA";
@@ -2698,7 +3003,8 @@ public class IngestaMasivaEscrituracionService {
           iaInicioMs,
           duracionMs,
           iaErrorCodigo,
-          iaMensajeUsuario);
+          iaMensajeUsuario,
+          faltantes == null ? List.of() : List.copyOf(faltantes));
     }
   }
 
@@ -2712,6 +3018,9 @@ public class IngestaMasivaEscrituracionService {
     private String mensaje;
     @JsonIgnore private String texto;
     private boolean ocrListo;
+    /** Se miden una vez, al subir o separar: metadatosArchivo no recarga el PDF en cada consulta. */
+    private Integer paginas;
+    private Long tamanoBytes;
 
     private Archivo() {
       this.fileId = null;
@@ -2728,6 +3037,7 @@ public class IngestaMasivaEscrituracionService {
     private static Archivo nuevo(String fileId, String nombre, String tipo) {
       return new Archivo(fileId, nombre, tipo);
     }
+
 
     private void reset() {
       semaforo = "GRIS";
