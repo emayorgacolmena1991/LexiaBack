@@ -3,6 +3,7 @@ package com.lexia.api.modules.expedientes.comparecientes;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
+import com.lexia.api.modules.expedientes.documentos.ValidacionIdentificacion;
 import com.lexia.api.modules.expedientes.comparecientes.RolCompareciente.Parte;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoService;
 import com.lexia.api.modules.expedientes.documentos.CargaDocumentoDtos.DocumentoOcrResultadoDTO;
@@ -211,15 +212,33 @@ public class ComparecientesService {
   }
 
   private static final Pattern CEDULA_EN_TEXTO = Pattern.compile("\\b\\d{10}\\b");
-  private static final Set<String> TIPOS_CON_CEDULA = Set.of("CEDULA", "PAPELETA");
+  /** Tipos documentales que llevan cédula: criterio único para ligado y metadatos. */
+  public static final Set<String> TIPOS_CON_CEDULA = Set.of("CEDULA", "PAPELETA");
 
-  /** Primer número de 10 dígitos del texto OCR (cédula), o null. */
-  public static String primeraCedula(String textoOcr) {
+  /** Primera cédula ecuatoriana válida del texto OCR, o null. */
+  public static String cedulaValida(String textoOcr) {
+    List<String> validas = cedulasValidas(textoOcr);
+    return validas.isEmpty() ? null : validas.get(0);
+  }
+
+  /** Números de 10 dígitos del texto que son cédula válida, en orden de aparición, sin repetir. */
+  static List<String> cedulasValidas(String textoOcr) {
     if (textoOcr == null) {
-      return null;
+      return List.of();
     }
+    List<String> out = new ArrayList<>();
     Matcher m = CEDULA_EN_TEXTO.matcher(textoOcr);
-    return m.find() ? m.group() : null;
+    while (m.find()) {
+      if (esCedulaValida(m.group()) && !out.contains(m.group())) {
+        out.add(m.group());
+      }
+    }
+    return out;
+  }
+
+  /** Regla de cédula de {@link ValidacionIdentificacion}; aquí solo llegan 10 dígitos exactos. */
+  static boolean esCedulaValida(String c) {
+    return c != null && c.matches("\\d{10}") && ValidacionIdentificacion.cedulaValida(c);
   }
 
   /**
@@ -236,11 +255,7 @@ public class ComparecientesService {
           || d.textoOcr() == null) {
         continue;
       }
-      Set<String> cedulas = new HashSet<>();
-      Matcher m = CEDULA_EN_TEXTO.matcher(d.textoOcr());
-      while (m.find()) {
-        cedulas.add(m.group());
-      }
+      Set<String> cedulas = new HashSet<>(cedulasValidas(d.textoOcr()));
       List<Compareciente> coinciden =
           comparecientes.stream()
               .filter(c -> c.getIdentificacion() != null && cedulas.contains(c.getIdentificacion()))

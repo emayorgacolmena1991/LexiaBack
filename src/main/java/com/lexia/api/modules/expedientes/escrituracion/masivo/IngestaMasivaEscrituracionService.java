@@ -654,17 +654,18 @@ public class IngestaMasivaEscrituracionService {
     String cedula =
         carga.listarOcrResultados(fila.expedienteId.toString()).stream()
             .filter(r -> r != null && fileId.trim().equals(r.idDocumento()))
-            .filter(r -> r.tipoDocumento() != null && TIPOS_CON_CEDULA.contains(r.tipoDocumento()))
-            .map(r -> ComparecientesService.primeraCedula(r.textoOcr()))
+            .filter(
+                r ->
+                    r.tipoDocumento() != null
+                        && ComparecientesService.TIPOS_CON_CEDULA.contains(r.tipoDocumento()))
+            .map(r -> ComparecientesService.cedulaValida(r.textoOcr()))
             .filter(java.util.Objects::nonNull)
             .findFirst()
             .orElse(null);
     return new ArchivoMetadatos(fileId.trim(), paginas, bytes.length, cedula);
   }
 
-  private static final java.util.Set<String> TIPOS_CON_CEDULA = java.util.Set.of("CEDULA", "PAPELETA");
-
-  /** cedula: primer número de 10 dígitos del OCR, solo en CEDULA y PAPELETA. */
+  /** cedula: primera cédula válida del OCR, solo en CEDULA y PAPELETA. */
   public record ArchivoMetadatos(String fileId, Integer paginas, long tamanoBytes, String cedula) {}
 
   private static String nombreParte(String original, int orden, int desde, int hasta) {
