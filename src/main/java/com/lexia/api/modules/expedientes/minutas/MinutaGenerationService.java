@@ -927,6 +927,7 @@ public class MinutaGenerationService {
       String templateKind) {
     MinutaViviendaData data = extraerConIa(legalCase, sessionIdHint, productCode, templateKind);
     completarDesdeConsolidado(tenantId, caseId, data);
+    completarDesdeDocumentos(tenantId, caseId, data);
     aplicarDatosBiessGuardados(tenantId, caseId, data);
     ExpedienteVariablesService.letrasDesdeMonto(data);
     return data;
@@ -971,6 +972,15 @@ public class MinutaGenerationService {
   private org.springframework.beans.factory.ObjectProvider<
           com.lexia.api.modules.expedientes.comparecientes.ComparecientesService>
       comparecientes;
+
+  /** Opcional: documentos extraídos del expediente (inmueble por prioridad). */
+  private com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore documentosExtraidos;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setDocumentosExtraidos(
+      com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore documentosExtraidos) {
+    this.documentosExtraidos = documentosExtraidos;
+  }
 
   @org.springframework.beans.factory.annotation.Autowired
   void setComparecientes(
@@ -1040,6 +1050,46 @@ public class MinutaGenerationService {
         campo.asignar(data, valor);
       }
     }
+  }
+
+  /**
+   * Huecos del inmueble (cantón, parroquia, provincia, linderos, superficie y descripciones): se
+   * toman de los documentos del expediente por prioridad. No sobrescribe lo que ya trae la extracción.
+   */
+  private void completarDesdeDocumentos(UUID tenantId, UUID caseId, MinutaViviendaData data) {
+    if (documentosExtraidos == null) {
+      return;
+    }
+    List<InmuebleCanonico.Fuente> fuentes =
+        documentosExtraidos.cargar(caseId, tenantId).stream()
+            .map(
+                d ->
+                    new InmuebleCanonico.Fuente(
+                        d.tipoDocumento(), d.documentoId(), d.datosClave()))
+            .toList();
+    InmuebleCanonico.Resultado r = InmuebleCanonico.resolver(fuentes);
+    r.observaciones().forEach(o -> LOG.warn("Minuta case={}: {}", caseId, o));
+    completar(data.getCantonInmueble(), valorDe(r, "canton_inmueble"), data::setCantonInmueble);
+    completar(data.getParroquiaInmueble(), valorDe(r, "parroquia_inmueble"), data::setParroquiaInmueble);
+    completar(data.getProvinciaInmueble(), valorDe(r, "provincia_inmueble"), data::setProvinciaInmueble);
+    completar(data.getLinderoNorte(), valorDe(r, "lindero_norte"), data::setLinderoNorte);
+    completar(data.getLinderoSur(), valorDe(r, "lindero_sur"), data::setLinderoSur);
+    completar(data.getLinderoEste(), valorDe(r, "lindero_este"), data::setLinderoEste);
+    completar(data.getLinderoOeste(), valorDe(r, "lindero_oeste"), data::setLinderoOeste);
+    completar(data.getSuperficieM2(), valorDe(r, "superficie_m2"), data::setSuperficieM2);
+    completar(
+        data.getDescripcionInmueblesAntecedentes(),
+        valorDe(r, "descripcion_inmuebles_antecedentes"),
+        data::setDescripcionInmueblesAntecedentes);
+    completar(
+        data.getDescripcionInmuebleHipoteca(),
+        valorDe(r, "descripcion_inmueble_hipoteca"),
+        data::setDescripcionInmuebleHipoteca);
+  }
+
+  private static String valorDe(InmuebleCanonico.Resultado r, String campo) {
+    InmuebleCanonico.Valor v = r.campos().get(campo);
+    return v == null ? null : v.valor();
   }
 
   private static void completar(String actual, String candidato, Consumer<String> setter) {
