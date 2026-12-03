@@ -2154,7 +2154,7 @@ public class IngestaMasivaEscrituracionService {
           COUNT(i.client_row_id) FILTER (WHERE i.estado IN ('PENDIENTE','EN_PROCESO')) AS en_proceso
         FROM app.ingesta_lote l
         LEFT JOIN app.ingesta_item i ON i.lote_id = l.id AND i.tenant_id = l.tenant_id
-        WHERE l.tenant_id = :tenant
+        WHERE l.tenant_id = :tenant AND l.deleted_at IS NULL
         """
             + (producto ? " AND l.producto = :producto" : "")
             + (canton ? " AND l.canton = :canton" : "")
@@ -2197,7 +2197,7 @@ public class IngestaMasivaEscrituracionService {
           COUNT(i.client_row_id) FILTER (WHERE i.estado IN ('PENDIENTE','EN_PROCESO')) AS en_proceso
         FROM app.ingesta_lote l
         LEFT JOIN app.ingesta_item i ON i.lote_id = l.id AND i.tenant_id = l.tenant_id
-        WHERE l.tenant_id = :tenant AND l.id = :batchId
+        WHERE l.tenant_id = :tenant AND l.id = :batchId AND l.deleted_at IS NULL
         GROUP BY l.id, l.created_at, l.producto, l.canton, l.status_revision, l.estado, l.total_filas
         """;
   }
@@ -2601,7 +2601,8 @@ public class IngestaMasivaEscrituracionService {
     List<?> fase =
         entityManager
             .createNativeQuery(
-                "SELECT estado, producto, canton FROM app.ingesta_lote WHERE id = :id AND tenant_id = :tenant")
+                "SELECT estado, producto, canton FROM app.ingesta_lote"
+                    + " WHERE id = :id AND tenant_id = :tenant AND deleted_at IS NULL")
             .setParameter("id", loteId)
             .setParameter("tenant", tenantId)
             .getResultList();
