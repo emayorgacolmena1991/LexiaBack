@@ -41,3 +41,5 @@ instrucciones/
 
 ### Archivos subidos en runtime ###
 data/
+# Archivos de bloqueo de Office
+~$*

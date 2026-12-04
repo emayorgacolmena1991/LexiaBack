@@ -83,12 +83,20 @@ class CoactivaEtapasInformeTest {
             "MEDIDAS CAUTELARES", LocalDate.of(2026, 4, 5), "Ratificación", "ESTUDIO PRUEBA");
     byte[] bytes;
     try (InputStream plantilla = new ClassPathResource(CoactivaEtapasExcel.PLANTILLA).getInputStream()) {
-      bytes = CoactivaEtapasExcel.generar(plantilla, YearMonth.of(2026, 2), YearMonth.of(2026, 5), List.of(fila));
+      bytes = CoactivaEtapasExcel.generar(plantilla, YearMonth.of(2026, 11), YearMonth.of(2026, 12), List.of(fila));
     }
+    // La plantilla trae FEBRERO/MAYO en inlineStr: la vista (y Excel) deben leer los meses elegidos.
+    var cabecera = CoactivaExcelVista.leer("x", bytes, java.util.Map.of(), 2).hojas().get(0).cabecera();
+    assertEquals(
+        List.of("REGISTRADA NOVIEMBRE 2026", "ACTUALIZADA A DICIEMBRE 2026"),
+        cabecera.get(0).stream().map(c -> c.v()).filter(v -> !v.isEmpty()).toList());
+    assertEquals(
+        "FECHA DE LA ÚLTIMA ACTUACIÓN ADMINISTRATIVA (MES DE DICIEMBRE)",
+        cabecera.get(1).get(CoactivaEtapasExcel.COL_FECHA_ACTUALIZADA).v());
     try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
       XSSFSheet hoja = wb.getSheet(CoactivaEtapasExcel.HOJA);
-      assertEquals("REGISTRADA FEBRERO 2026", hoja.getRow(0).getCell(CoactivaEtapasExcel.COL_REGISTRADA).getStringCellValue());
-      assertEquals("ACTUALIZADA A MAYO 2026", hoja.getRow(0).getCell(CoactivaEtapasExcel.COL_ACTUALIZADA).getStringCellValue());
+      assertEquals("REGISTRADA NOVIEMBRE 2026", hoja.getRow(0).getCell(CoactivaEtapasExcel.COL_REGISTRADA).getStringCellValue());
+      assertEquals("ACTUALIZADA A DICIEMBRE 2026", hoja.getRow(0).getCell(CoactivaEtapasExcel.COL_ACTUALIZADA).getStringCellValue());
       Row r = hoja.getRow(CoactivaEtapasExcel.PRIMERA_FILA);
       assertEquals(1, (int) r.getCell(0).getNumericCellValue());
       assertEquals(CellType.STRING, r.getCell(1).getCellType());
@@ -108,5 +116,22 @@ class CoactivaEtapasInformeTest {
     assertEquals(
         "ETAPAS_PROCESALES_MANTA_AG_2026-05.xlsx",
         CoactivaMatrizService.nombreArchivo("ETAPAS_PROCESALES", "MANTA (AG.)", YearMonth.of(2026, 5)));
+  }
+
+  @Test
+  void soloCuentaLaEtapaConfirmadaPorLaAbogada() {
+    CoactivaExpediente e = expediente(LocalDate.of(2026, 1, 5));
+    // El banco reportó una etapa en el acta, pero nadie la confirmó: no sale.
+    e.setEtapaReportada("MEDIDAS_CAUTELARES", "MEDIDAS CAUTELARES");
+    assertNull(CoactivaMatrizService.etapa(e));
+    assertNull(CoactivaMatrizService.etapaAl(e, List.of(), LocalDate.of(2026, 5, 31), GYE).etapa());
+
+    e.confirmarEtapa("EMBARGO", null);
+    assertEquals("EMBARGO", CoactivaMatrizService.etapa(e));
+
+    // Primera confirmación posterior al mes y sin etapa confirmada antes: ese mes no tenía etapa.
+    List<CoactivaEtapaHistorial> hist = List.of(cambio(e, null, "EMBARGO", LocalDate.of(2026, 4, 10)));
+    assertNull(CoactivaMatrizService.etapaAl(e, hist, LocalDate.of(2026, 2, 28), GYE).etapa());
+    assertEquals("EMBARGO", CoactivaMatrizService.etapaAl(e, hist, LocalDate.of(2026, 4, 30), GYE).etapa());
   }
 }
