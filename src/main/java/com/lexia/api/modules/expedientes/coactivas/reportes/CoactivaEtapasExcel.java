@@ -59,14 +59,13 @@ final class CoactivaEtapasExcel {
       if (hoja == null) {
         throw new IllegalStateException("La plantilla no tiene la hoja " + HOJA);
       }
-      hoja.getRow(0).getCell(COL_REGISTRADA).setCellValue("REGISTRADA " + mes(registrada));
-      hoja.getRow(0).getCell(COL_ACTUALIZADA).setCellValue("ACTUALIZADA A " + mes(actualizada));
-      hoja.getRow(1)
-          .getCell(COL_FECHA_ACTUALIZADA)
-          .setCellValue(
-              "FECHA DE LA ÚLTIMA ACTUACIÓN ADMINISTRATIVA (MES DE "
-                  + actualizada.getMonth().getDisplayName(TextStyle.FULL, ES).toUpperCase(ES)
-                  + ")");
+      titulo(hoja.getRow(0).getCell(COL_REGISTRADA), "REGISTRADA " + mes(registrada));
+      titulo(hoja.getRow(0).getCell(COL_ACTUALIZADA), "ACTUALIZADA A " + mes(actualizada));
+      titulo(
+          hoja.getRow(1).getCell(COL_FECHA_ACTUALIZADA),
+          "FECHA DE LA ÚLTIMA ACTUACIÓN ADMINISTRATIVA (MES DE "
+              + actualizada.getMonth().getDisplayName(TextStyle.FULL, ES).toUpperCase(ES)
+              + ")");
 
       Row modelo = hoja.getRow(PRIMERA_FILA);
       CellStyle[] estilos = new CellStyle[COLUMNAS];
@@ -112,6 +111,16 @@ final class CoactivaEtapasExcel {
   /** {@code FEBRERO 2026}. */
   static String mes(YearMonth mes) {
     return mes.getMonth().getDisplayName(TextStyle.FULL, ES).toUpperCase(ES) + " " + mes.getYear();
+  }
+
+  /**
+   * La plantilla guarda sus textos como inlineStr: POI escribiría el valor nuevo en {@code <v>} y
+   * dejaría el viejo en {@code <is>}, que es el que leen Excel y la vista previa. Vaciar primero lo
+   * quita.
+   */
+  private static void titulo(Cell cell, String texto) {
+    cell.setBlank();
+    cell.setCellValue(texto);
   }
 
   private static void escribir(Cell cell, Object valor) {

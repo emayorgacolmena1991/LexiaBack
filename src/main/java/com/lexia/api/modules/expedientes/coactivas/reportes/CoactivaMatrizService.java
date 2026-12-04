@@ -23,6 +23,13 @@ import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActa;
 import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActaRepository;
 import com.lexia.api.modules.expedientes.coactivas.reportes.CoactivaMatrizExcel.Fila;
 import com.lexia.api.modules.expedientes.coactivas.reportes.CoactivaMatrizExcel.Interviniente;
+import com.lexia.api.modules.expedientes.coactivas.CoactivaFechaTexto;
+import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisis;
+import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisisRepository;
+import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnostico;
+import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnosticoParser;
+import com.lexia.api.modules.identity.AppUser;
+import com.lexia.api.modules.identity.AppUserRepository;
 import com.lexia.api.modules.identity.AuthorizationService;
 import com.lexia.api.modules.tenancy.TenantRepository;
 import com.lexia.api.modules.tenancy.Tenant;
@@ -36,6 +43,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -71,6 +79,9 @@ public class CoactivaMatrizService {
   private final CoactivaActaRepository actas;
   private final CoactivaSemaforoService semaforo;
   private final TenantRepository tenants;
+  private final CoactivaAnalisisRepository analisis;
+  private final CoactivaDiagnosticoParser parser;
+  private final AppUserRepository usuarios;
   private final ZoneId zona;
 
   public CoactivaMatrizService(
@@ -85,6 +96,9 @@ public class CoactivaMatrizService {
       CoactivaActaRepository actas,
       CoactivaSemaforoService semaforo,
       TenantRepository tenants,
+      CoactivaAnalisisRepository analisis,
+      CoactivaDiagnosticoParser parser,
+      AppUserRepository usuarios,
       @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.authorization = authorization;
     this.expedientes = expedientes;
@@ -97,6 +111,9 @@ public class CoactivaMatrizService {
     this.actas = actas;
     this.semaforo = semaforo;
     this.tenants = tenants;
+    this.analisis = analisis;
+    this.parser = parser;
+    this.usuarios = usuarios;
     this.zona = ZoneId.of(zonaHoraria);
   }
 
@@ -105,19 +122,32 @@ public class CoactivaMatrizService {
   /** Fila resumida para la vista previa: las columnas principales de BASE GENERAL. */
   public record VistaFila(
       String operacion,
+      Object zonal,
       String oficina,
       String uec,
       String cliente,
       String delegado,
+      String sae,
       String juicio,
       String etapa,
       LocalDate ultimaActuacion,
+      Object autoPago,
+      Object fechaConvenio,
+      Object resolucionConvenio,
+      Object cuotasConvenio,
       String etapaAnterior,
-      LocalDate fechaCambioEtapa) {}
+      LocalDate fechaCambioEtapa,
+      Map<String, String> origen) {}
+
+  /** De dónde sale el valor de una celda: la base de datos o el análisis de IA sin confirmar. */
+  public static final String ORIGEN_BD = "BD";
+  public static final String ORIGEN_IA = "IA";
 
   public record ConteoOficina(String codigo, String nombre, long total) {}
 
-  public record Vista(long total, List<ConteoOficina> porOficina, List<VistaFila> filas, boolean recortada) {}
+  /** {@code sinEtapaConfirmada}: juicios cuya etapa la abogada aún no confirmó (salen "NO" en K). */
+  public record Vista(
+      long total, long sinEtapaConfirmada, List<ConteoOficina> porOficina, List<VistaFila> filas, boolean recortada) {}
 
   /** Máximo de filas que devuelve la vista previa; el Excel lleva todas. */
   static final int MAX_VISTA = 500;
@@ -149,13 +179,10 @@ public class CoactivaMatrizService {
     List<VistaFila> filas =
         matriz.filas().stream()
             .limit(MAX_VISTA)
-            .map(
-                f ->
-                    new VistaFila(
-                        f.operacion(), f.oficina(), f.uec(), f.cliente(), f.delegado(), f.juicio(), f.etapa(),
-                        f.ultimaActuacion(), f.etapaAnterior(), f.fechaCambioEtapa()))
+            .map(CoactivaMatrizService::vistaFila)
             .toList();
-    return new Vista(matriz.filas().size(), matriz.porOficina(), filas, matriz.filas().size() > MAX_VISTA);
+    long sinEtapa = matriz.filas().stream().filter(f -> f.etapa() == null).count();
+    return new Vista(matriz.filas().size(), sinEtapa, matriz.porOficina(), filas, matriz.filas().size() > MAX_VISTA);
   }
 
   // ---- Informe de etapas procesales (dos meses comparados) ----
@@ -183,6 +210,7 @@ public class CoactivaMatrizService {
       String actualizada,
       long total,
       long cambiaron,
+      long sinEtapaConfirmada,
       List<ConteoOficina> porOficina,
       List<EtapasFila> filas,
       boolean recortada) {}
@@ -242,6 +270,7 @@ public class CoactivaMatrizService {
         meses[1].toString(),
         etapas.filas().size(),
         etapas.cambiaron(),
+        etapas.filas().stream().filter(f -> f.etapaActualizada() == null).count(),
         etapas.porOficina(),
         etapas.filas().stream().limit(MAX_VISTA).toList(),
         etapas.filas().size() > MAX_VISTA);
@@ -335,9 +364,9 @@ public class CoactivaMatrizService {
   }
 
   /**
-   * Etapa al cierre del día {@code fin}: el último cambio confirmado hasta esa fecha; si el primer
-   * cambio es posterior, la etapa de la que partió; sin historial, la etapa actual. Un expediente
-   * creado después de {@code fin} no tenía etapa.
+   * Etapa confirmada al cierre del día {@code fin}: el último cambio confirmado hasta esa fecha; si
+   * el primer cambio es posterior, la etapa confirmada de la que partió; sin historial, la etapa
+   * confirmada actual. Un expediente creado después de {@code fin} no tenía etapa.
    */
   static Momento etapaAl(CoactivaExpediente e, List<CoactivaEtapaHistorial> hist, LocalDate fin, ZoneId zona) {
     if (e.getCreatedAt() != null && e.getCreatedAt().atZone(zona).toLocalDate().isAfter(fin)) {
@@ -359,11 +388,8 @@ public class CoactivaMatrizService {
       return new Momento(CoactivaMatrizEtapas.banco(ultimo.getEtapaNueva()), fecha, ultimo.getMotivo());
     }
     if (!hist.isEmpty()) {
-      String previa = CoactivaMatrizEtapas.banco(hist.get(0).getEtapaAnterior());
-      if (previa == null) {
-        previa = CoactivaMatrizEtapas.banco(e.getEtapaReportada());
-      }
-      return new Momento(previa != null ? previa : e.getEtapaReportadaTexto(), actuacion, null);
+      // Antes de la primera confirmación del periodo: la etapa confirmada de la que partió (o ninguna).
+      return new Momento(CoactivaMatrizEtapas.banco(hist.get(0).getEtapaAnterior()), actuacion, null);
     }
     return new Momento(etapa(e), actuacion, null);
   }
@@ -396,7 +422,7 @@ public class CoactivaMatrizService {
   }
 
   /** Códigos pedidos, en mayúsculas y validados contra el catálogo. Vacío = todas las oficinas. */
-  private static Set<String> oficinasElegidas(List<String> codigos, Map<String, CoactivaOficina> catalogo) {
+  static Set<String> oficinasElegidas(List<String> codigos, Map<String, CoactivaOficina> catalogo) {
     Set<String> elegidas = new LinkedHashSet<>();
     if (codigos != null) {
       for (String codigo : codigos) {
@@ -463,7 +489,14 @@ public class CoactivaMatrizService {
             .stream()
             .filter(a -> a.getUecNombre() != null)
             .collect(Collectors.toMap(CoactivaActa::getId, CoactivaActa::getUecNombre));
-    String abogado = tenants.findById(tenantId).map(Tenant::getName).orElse(null);
+    String bufete = tenants.findById(tenantId).map(Tenant::getName).orElse(null);
+    Map<UUID, Map<String, Object>> datosIa = datosIaVigentes(tenantId, ids);
+    Map<UUID, String> saePorId =
+        usuarios
+            .findAllById(
+                lista.stream().map(CoactivaExpediente::getSaeUserId).filter(Objects::nonNull).distinct().toList())
+            .stream()
+            .collect(Collectors.toMap(AppUser::getId, AppUser::getDisplayName));
 
     List<Fila> filas = new ArrayList<>();
     List<Interviniente> intervinientes = new ArrayList<>();
@@ -474,15 +507,26 @@ public class CoactivaMatrizService {
       CoactivaParticipante deudor =
           gente.stream().filter(p -> CoactivaParticipante.DEUDOR.equals(p.getRol())).findFirst().orElse(null);
       CoactivaEtapaHistorial ultimoCambio = ultimo(cambios.get(e.getId()));
+      Map<String, Object> ia = datosIa.getOrDefault(e.getId(), Map.of());
+      // Lo que no tiene columna en BD sale del análisis de IA y se marca; si existiera en BD, ganaría BD.
+      Set<Integer> columnasIa = new LinkedHashSet<>();
+      Object zonal = marcar(zonalIa(ia), CoactivaMatrizExcel.COL_ZONAL, columnasIa);
+      Object autoPago = marcar(fechaIa(ia, "fecha_orden_pago_inmediato"), CoactivaMatrizExcel.COL_AUTO_PAGO, columnasIa);
+      Object fechaConvenio = marcar(fechaIa(ia, "fecha_convenio"), CoactivaMatrizExcel.COL_FECHA_CONVENIO, columnasIa);
+      Object resolucion =
+          marcar(textoIa(ia, "numero_resolucion_facilidad"), CoactivaMatrizExcel.COL_RESOLUCION_CONVENIO, columnasIa);
+      Object cuotas = marcar(cuotasIa(ia), CoactivaMatrizExcel.COL_CUOTAS_CONVENIO, columnasIa);
+      String sae = e.getSaeUserId() != null && saePorId.containsKey(e.getSaeUserId()) ? saePorId.get(e.getSaeUserId()) : bufete;
 
       filas.add(
           new Fila(
               e.getNroOperacion(),
+              zonal,
               nombreOficina(e.getOficinaCodigo(), catalogo),
               e.getActaEntregaId() == null ? null : uecPorActa.get(e.getActaEntregaId()),
               deudor == null ? null : deudor.getNombreCompleto(),
               delegado == null ? null : delegado.getNombre(),
-              abogado,
+              sae,
               e.getNroJuicio(),
               etapa(e),
               e.getFechaUltimaActuacion(),
@@ -491,7 +535,12 @@ public class CoactivaMatrizService {
               e.isConvenioUsado(),
               e.getObservaciones(),
               ultimoCambio == null ? null : CoactivaMatrizEtapas.banco(ultimoCambio.getEtapaAnterior()),
-              ultimoCambio == null ? null : ultimoCambio.getCreatedAt().atZone(zona).toLocalDate()));
+              ultimoCambio == null ? null : ultimoCambio.getCreatedAt().atZone(zona).toLocalDate(),
+              autoPago,
+              fechaConvenio,
+              resolucion,
+              cuotas,
+              columnasIa));
 
       Set<UUID> sinNotificar = semaforo.participantesSinNotificarOpi(gente, notificacionesExp);
       Map<UUID, List<CoactivaNotificacion>> opiPorPersona =
@@ -518,7 +567,7 @@ public class CoactivaMatrizService {
     return new Matriz(filas, intervinientes, porOficina);
   }
 
-  private static String nombreOficina(String codigo, Map<String, CoactivaOficina> catalogo) {
+  static String nombreOficina(String codigo, Map<String, CoactivaOficina> catalogo) {
     if (codigo == null) {
       return null;
     }
@@ -526,14 +575,109 @@ public class CoactivaMatrizService {
     return o == null ? codigo : o.getNombre();
   }
 
-  /** Etapa verificada; si no hay, la reportada en el acta; si tampoco, el texto tal como vino. */
-  static String etapa(CoactivaExpediente e) {
-    String verificada = CoactivaMatrizEtapas.banco(e.getEtapaVerificada());
-    if (verificada != null) {
-      return verificada;
+  /** {@code datos_extraidos} del diagnóstico vigente de cada expediente, en una sola consulta. */
+  private Map<UUID, Map<String, Object>> datosIaVigentes(UUID tenantId, List<UUID> ids) {
+    if (ids.isEmpty()) {
+      return Map.of();
     }
-    String reportada = CoactivaMatrizEtapas.banco(e.getEtapaReportada());
-    return reportada != null ? reportada : e.getEtapaReportadaTexto();
+    Map<UUID, Map<String, Object>> datos = new HashMap<>();
+    // vigentesDe filtra por tenant_id en el SQL, además de RLS.
+    for (CoactivaAnalisis a : analisis.vigentesDe(tenantId, ids)) {
+      CoactivaDiagnostico d = parser.parse(a.getResultado()).diagnostico();
+      if (d != null && d.datosExtraidos() != null) {
+        datos.put(a.getExpedienteId(), d.datosExtraidos());
+      }
+    }
+    return datos;
+  }
+
+  private static Object marcar(Object valor, int columna, Set<Integer> columnasIa) {
+    if (valor != null) {
+      columnasIa.add(columna);
+    }
+    return valor;
+  }
+
+  /** Fecha de la IA como {@link LocalDate}; si no se puede interpretar, el texto literal. */
+  static Object fechaIa(Map<String, Object> datos, String clave) {
+    Object v = datos.get(clave);
+    if (CoactivaFechaTexto.vacio(v)) {
+      return null;
+    }
+    return CoactivaFechaTexto.interpretar(v).<Object>map(f -> f).orElse(v.toString().trim());
+  }
+
+  static Object textoIa(Map<String, Object> datos, String clave) {
+    Object v = datos.get(clave);
+    return CoactivaFechaTexto.vacio(v) ? null : v.toString().trim();
+  }
+
+  /** Número de cuotas como entero si es un número; si no, el texto literal. */
+  static Object cuotasIa(Map<String, Object> datos) {
+    Object v = datos.get("numero_cuotas");
+    if (CoactivaFechaTexto.vacio(v)) {
+      return null;
+    }
+    if (v instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())) {
+      return n.intValue();
+    }
+    String s = v.toString().trim();
+    return s.matches("\\d{1,4}") ? Integer.valueOf(s) : s;
+  }
+
+  /** «ZONAL 4» a partir de {@code numero_zona} («4», «Zona 4», «ZONAL 4»). */
+  static String zonalIa(Map<String, Object> datos) {
+    Object v = datos.get("numero_zona");
+    if (CoactivaFechaTexto.vacio(v)) {
+      return null;
+    }
+    String s = v.toString().trim();
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+").matcher(s);
+    return m.find() ? "ZONAL " + Integer.parseInt(m.group()) : s.toUpperCase(java.util.Locale.ROOT);
+  }
+
+  /** Fila de la vista previa con el origen (BD o IA) de cada celda con valor. */
+  static VistaFila vistaFila(Fila f) {
+    Map<String, String> origen = new LinkedHashMap<>();
+    origenDe(origen, "operacion", f.operacion(), false);
+    origenDe(origen, "zonal", f.zonal(), f.columnasIa().contains(CoactivaMatrizExcel.COL_ZONAL));
+    origenDe(origen, "oficina", f.oficina(), false);
+    origenDe(origen, "uec", f.uec(), false);
+    origenDe(origen, "cliente", f.cliente(), false);
+    origenDe(origen, "delegado", f.delegado(), false);
+    origenDe(origen, "sae", f.abogado(), false);
+    origenDe(origen, "juicio", f.juicio(), false);
+    origenDe(origen, "etapa", f.etapa(), false);
+    origenDe(origen, "ultimaActuacion", f.ultimaActuacion(), false);
+    origenDe(origen, "autoPago", f.autoPago(), f.columnasIa().contains(CoactivaMatrizExcel.COL_AUTO_PAGO));
+    origenDe(origen, "fechaConvenio", f.fechaConvenio(), f.columnasIa().contains(CoactivaMatrizExcel.COL_FECHA_CONVENIO));
+    origenDe(
+        origen,
+        "resolucionConvenio",
+        f.resolucionConvenio(),
+        f.columnasIa().contains(CoactivaMatrizExcel.COL_RESOLUCION_CONVENIO));
+    origenDe(
+        origen, "cuotasConvenio", f.cuotasConvenio(), f.columnasIa().contains(CoactivaMatrizExcel.COL_CUOTAS_CONVENIO));
+    origenDe(origen, "etapaAnterior", f.etapaAnterior(), false);
+    origenDe(origen, "fechaCambioEtapa", f.fechaCambioEtapa(), false);
+    return new VistaFila(
+        f.operacion(), f.zonal(), f.oficina(), f.uec(), f.cliente(), f.delegado(), f.abogado(), f.juicio(), f.etapa(),
+        f.ultimaActuacion(), f.autoPago(), f.fechaConvenio(), f.resolucionConvenio(), f.cuotasConvenio(),
+        f.etapaAnterior(), f.fechaCambioEtapa(), origen);
+  }
+
+  private static void origenDe(Map<String, String> origen, String campo, Object valor, boolean deIa) {
+    if (valor != null) {
+      origen.put(campo, deIa ? ORIGEN_IA : ORIGEN_BD);
+    }
+  }
+
+  /**
+   * Solo la etapa que confirmó la abogada: el informe lo entrega el estudio. Ni la reportada por el
+   * banco en el acta ni la sugerida por la IA cuentan; sin confirmar queda vacía ("NO" en el Excel).
+   */
+  static String etapa(CoactivaExpediente e) {
+    return CoactivaMatrizEtapas.banco(e.getEtapaVerificada());
   }
 
   /** {@code INFORME_MENSUAL_2026-05.xlsx}, o con la oficina si se pidió una sola. */

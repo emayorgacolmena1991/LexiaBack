@@ -4,12 +4,22 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.ClientAnchor;
+import org.apache.poi.ss.usermodel.Comment;
+import org.apache.poi.ss.usermodel.CreationHelper;
+import org.apache.poi.ss.usermodel.Drawing;
+import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 /**
@@ -31,6 +41,7 @@ final class CoactivaMatrizExcel {
   static final int COLUMNAS = 45;
 
   static final int COL_OPERACION = 0;
+  static final int COL_ZONAL = 1;
   static final int COL_OFICINA = 2;
   static final int COL_UEC = 3;
   static final int COL_CLIENTE = 4;
@@ -39,18 +50,30 @@ final class CoactivaMatrizExcel {
   static final int COL_JUICIO = 9;
   static final int COL_ETAPA = 10;
   static final int COL_ULTIMA_ACTUACION = 11;
+  static final int COL_AUTO_PAGO = 12;
   static final int COL_CITACION = 13;
   static final int COL_PROVIDENCIA_MEDIDAS = 14;
   static final int COL_CONVENIO = 37;
+  static final int COL_FECHA_CONVENIO = 38;
+  static final int COL_RESOLUCION_CONVENIO = 39;
+  static final int COL_CUOTAS_CONVENIO = 40;
   /** Último campo del banco ({@code FECHA DE PROVIDENCIA DE SUSPENSIÓN}); hasta aquí se rellena con NO. */
   static final int COL_ULTIMA_BANCO_CON_NO = 41;
   static final int COL_OBSERVACIONES = 42;
   static final int COL_ETAPA_ANTERIOR = 43;
   static final int COL_FECHA_CAMBIO_ETAPA = 44;
 
-  /** Una fila de BASE GENERAL con lo que Lexia conoce del juicio. */
+  /** Comentario de las celdas que vienen del análisis de IA y la abogada no ha confirmado. */
+  static final String NOTA_IA = "Sugerido por IA, sin confirmar";
+
+  /**
+   * Una fila de BASE GENERAL con lo que Lexia conoce del juicio. Los campos {@code Object} son una
+   * fecha ({@link LocalDate}) o el texto literal si no se pudo interpretar. {@code columnasIa} son las
+   * columnas cuyo valor salió del análisis de IA.
+   */
   record Fila(
       String operacion,
+      Object zonal,
       String oficina,
       String uec,
       String cliente,
@@ -64,7 +87,12 @@ final class CoactivaMatrizExcel {
       boolean convenio,
       String observaciones,
       String etapaAnterior,
-      LocalDate fechaCambioEtapa) {}
+      LocalDate fechaCambioEtapa,
+      Object autoPago,
+      Object fechaConvenio,
+      Object resolucionConvenio,
+      Object cuotasConvenio,
+      Set<Integer> columnasIa) {}
 
   /** Una persona del juicio en la hoja INTERVINIENTES. */
   record Interviniente(
@@ -93,17 +121,27 @@ final class CoactivaMatrizExcel {
         estilos[c] = celda == null ? null : celda.getCellStyle();
       }
       CellStyle fecha = estiloFecha(wb, estilos[COL_ULTIMA_ACTUACION]);
+      Map<CellStyle, CellStyle> amarillos = new HashMap<>();
+      Drawing<?> dibujo = hoja.createDrawingPatriarch();
+      CreationHelper ayuda = wb.getCreationHelper();
 
       for (int i = 0; i < filas.size(); i++) {
         Row row = fila(hoja, PRIMERA_FILA + i);
         if (modelo != null) {
           row.setHeight(modelo.getHeight());
         }
-        Object[] valores = valores(filas.get(i));
+        Fila fila = filas.get(i);
+        Object[] valores = valores(fila);
         for (int c = 0; c < COLUMNAS; c++) {
           Cell cell = row.getCell(c) != null ? row.getCell(c) : row.createCell(c);
           Object valor = valores[c];
-          cell.setCellStyle(valor instanceof LocalDate ? fecha : estilos[c]);
+          CellStyle estilo = valor instanceof LocalDate ? fecha : estilos[c];
+          boolean deIa = fila.columnasIa().contains(c) && valor != null && !NO.equals(valor);
+          if (deIa) {
+            estilo = amarillos.computeIfAbsent(estilo, base -> amarillo(wb, base));
+            comentar(dibujo, ayuda, cell);
+          }
+          cell.setCellStyle(estilo);
           escribir(cell, valor);
         }
       }
@@ -135,6 +173,7 @@ final class CoactivaMatrizExcel {
   static Object[] valores(Fila f) {
     Object[] v = new Object[COLUMNAS];
     v[COL_OPERACION] = f.operacion();
+    v[COL_ZONAL] = f.zonal();
     v[COL_OFICINA] = f.oficina();
     v[COL_UEC] = f.uec();
     v[COL_CLIENTE] = f.cliente();
@@ -143,9 +182,13 @@ final class CoactivaMatrizExcel {
     v[COL_JUICIO] = f.juicio();
     v[COL_ETAPA] = f.etapa();
     v[COL_ULTIMA_ACTUACION] = f.ultimaActuacion();
+    v[COL_AUTO_PAGO] = f.autoPago();
     v[COL_CITACION] = f.citacion();
     v[COL_PROVIDENCIA_MEDIDAS] = f.providenciaMedidas();
     v[COL_CONVENIO] = f.convenio() ? "SI" : NO;
+    v[COL_FECHA_CONVENIO] = f.fechaConvenio();
+    v[COL_RESOLUCION_CONVENIO] = f.resolucionConvenio();
+    v[COL_CUOTAS_CONVENIO] = f.cuotasConvenio();
     for (int c = COL_ETAPA; c <= COL_ULTIMA_BANCO_CON_NO; c++) {
       if (v[c] == null) {
         v[c] = NO;
@@ -157,12 +200,36 @@ final class CoactivaMatrizExcel {
     return v;
   }
 
+  private static CellStyle amarillo(XSSFWorkbook wb, CellStyle base) {
+    XSSFCellStyle estilo = wb.createCellStyle();
+    if (base != null) {
+      estilo.cloneStyleFrom(base);
+    }
+    estilo.setFillForegroundColor(new XSSFColor(new byte[] {(byte) 0xFF, (byte) 0xFF, 0x00}, null));
+    estilo.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+    return estilo;
+  }
+
+  private static void comentar(Drawing<?> dibujo, CreationHelper ayuda, Cell cell) {
+    ClientAnchor ancla = ayuda.createClientAnchor();
+    ancla.setCol1(cell.getColumnIndex());
+    ancla.setCol2(cell.getColumnIndex() + 3);
+    ancla.setRow1(cell.getRowIndex());
+    ancla.setRow2(cell.getRowIndex() + 2);
+    Comment comentario = dibujo.createCellComment(ancla);
+    comentario.setString(ayuda.createRichTextString(NOTA_IA));
+    comentario.setAuthor("Lexia");
+    cell.setCellComment(comentario);
+  }
+
   /** Texto siempre como String: operación, juicio y cédula conservan los ceros a la izquierda. */
   private static void escribir(Cell cell, Object valor) {
     if (valor == null) {
       cell.setBlank();
     } else if (valor instanceof LocalDate f) {
       cell.setCellValue(f);
+    } else if (valor instanceof Integer n) {
+      cell.setCellValue(n);
     } else {
       cell.setCellValue(valor.toString());
     }

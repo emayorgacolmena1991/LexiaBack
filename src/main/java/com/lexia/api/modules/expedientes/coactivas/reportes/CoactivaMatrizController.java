@@ -7,6 +7,7 @@ import com.lexia.api.modules.expedientes.coactivas.reportes.CoactivaMatrizServic
 import java.nio.charset.StandardCharsets;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ContentDisposition;
@@ -27,9 +28,11 @@ public class CoactivaMatrizController {
       MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
   private final CoactivaMatrizService service;
+  private final CoactivaControlService control;
 
-  public CoactivaMatrizController(CoactivaMatrizService service) {
+  public CoactivaMatrizController(CoactivaMatrizService service, CoactivaControlService control) {
     this.service = service;
+    this.control = control;
   }
 
   /**
@@ -85,6 +88,49 @@ public class CoactivaMatrizController {
       @RequestParam(required = false) YearMonth actualizada,
       @RequestParam(defaultValue = "false") boolean soloCambios) {
     return service.vistaEtapas(filtro(null, null, null, null, null), oficina, registrada, actualizada, soloCambios);
+  }
+
+  /** Control de juicios: una hoja por unidad coactiva con las columnas de trabajo de las abogadas. */
+  @GetMapping("/control")
+  public ResponseEntity<byte[]> controlJuicios(@RequestParam(required = false) List<String> oficina) {
+    return xlsx(control.descargar(oficina));
+  }
+
+  @GetMapping("/control/vista")
+  public CoactivaControlService.ControlVista controlVista(@RequestParam(required = false) List<String> oficina) {
+    return control.vista(oficina);
+  }
+
+  // ---- Ver el Excel antes de descargarlo: se genera el mismo archivo y se devuelve como tabla ----
+
+  @GetMapping("/matriz/excel-vista")
+  public CoactivaExcelVista.Vista matrizExcelVista(
+      @RequestParam(required = false) List<String> oficina,
+      @RequestParam(required = false) UUID delegadoId,
+      @RequestParam(required = false) String etapa,
+      @RequestParam(required = false) String semaforo,
+      @RequestParam(required = false) String estadoOperativo,
+      @RequestParam(required = false) String q) {
+    Descarga d = service.descargar(filtro(delegadoId, etapa, semaforo, estadoOperativo, q), oficina);
+    return CoactivaExcelVista.leer(
+        d.nombre(), d.bytes(), Map.of(CoactivaMatrizExcel.HOJA, 3, CoactivaMatrizExcel.HOJA_INTERVINIENTES, 1), 3);
+  }
+
+  @GetMapping("/etapas/excel-vista")
+  public CoactivaExcelVista.Vista etapasExcelVista(
+      @RequestParam(required = false) List<String> oficina,
+      @RequestParam(required = false) YearMonth registrada,
+      @RequestParam(required = false) YearMonth actualizada,
+      @RequestParam(defaultValue = "false") boolean soloCambios) {
+    Descarga d =
+        service.descargarEtapas(filtro(null, null, null, null, null), oficina, registrada, actualizada, soloCambios);
+    return CoactivaExcelVista.leer(d.nombre(), d.bytes(), Map.of(), 2);
+  }
+
+  @GetMapping("/control/excel-vista")
+  public CoactivaExcelVista.Vista controlExcelVista(@RequestParam(required = false) List<String> oficina) {
+    Descarga d = control.descargar(oficina);
+    return CoactivaExcelVista.leer(d.nombre(), d.bytes(), Map.of(), 2);
   }
 
   private static ResponseEntity<byte[]> xlsx(Descarga descarga) {
