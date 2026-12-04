@@ -240,6 +240,7 @@ public class IngestaMasivaEscrituracionService {
                 fila.clientRowId,
                 actual -> {
                   actual.archivos.add(archivo);
+                  actual.faltantesRequisitos = new ArrayList<>();
                   if (!"ERROR".equals(actual.ocrEstado)) {
                     actual.ocrEstado = "PENDIENTE";
                     actual.semaforo = "GRIS";
@@ -279,6 +280,7 @@ public class IngestaMasivaEscrituracionService {
                   Archivo fallido = Archivo.nuevo("upload-error-" + UUID.randomUUID(), nombreFinal, tipoFalloFinal);
                   fallido.fallo(detalleFinal);
                   actual.archivos.add(fallido);
+                  actual.faltantesRequisitos = new ArrayList<>();
                   actual.ocrEstado = "ERROR";
                   actual.semaforo = "ROJO";
                   actual.iaEstado = "ERROR";
@@ -556,6 +558,7 @@ public class IngestaMasivaEscrituracionService {
         fila.archivos.removeIf(archivo -> id.equals(archivo.fileId));
       }
       fila.archivos.add(Archivo.nuevo(docId, nombre, tipoArchivo));
+      fila.faltantesRequisitos = new ArrayList<>();
       fila.ocrEstado = "PROCESANDO";
       fila.semaforo = "GRIS";
       fila.iaEstado = "PENDIENTE";
@@ -671,6 +674,7 @@ public class IngestaMasivaEscrituracionService {
 
   private static void actualizarEstadoFilaTrasQuitarArchivos(Fila fila) {
     fila.archivos.removeIf(IngestaMasivaEscrituracionService::esFalloSubida);
+    fila.faltantesRequisitos = new ArrayList<>();
     fila.ocrEstado = "PENDIENTE";
     fila.semaforo = "GRIS";
     fila.iaEstado = "PENDIENTE";
@@ -2481,6 +2485,8 @@ public class IngestaMasivaEscrituracionService {
     private long ocrDuracionMs;
     private long iaInicioMs;
     private final List<Archivo> archivos = new ArrayList<>();
+    // Faltantes según requisitos del producto, fijados al cerrar el OCR. Lotes viejos: lista vacía.
+    private List<String> faltantesRequisitos = new ArrayList<>();
 
     private Fila() {
       this.clientRowId = null;
@@ -2529,6 +2535,7 @@ public class IngestaMasivaEscrituracionService {
         }
         notas.add("Falta documento requerido: " + String.join(", ", faltantes));
       }
+      faltantesRequisitos = faltantes == null ? new ArrayList<>() : new ArrayList<>(faltantes);
       ocrEstado = "LISTO";
       semaforo = color;
       confianza = suma / procesables;
@@ -2576,7 +2583,8 @@ public class IngestaMasivaEscrituracionService {
           iaInicioMs,
           duracionMs,
           iaErrorCodigo,
-          iaMensajeUsuario);
+          iaMensajeUsuario,
+          List.copyOf(faltantesRequisitos));
     }
   }
 
