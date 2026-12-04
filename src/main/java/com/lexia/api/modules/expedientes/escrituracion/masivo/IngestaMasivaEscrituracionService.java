@@ -223,7 +223,7 @@ public class IngestaMasivaEscrituracionService {
         String sesion = exigirExpediente(fila);
         String tipo = tipoDe(fila, asignacion.tipoDocumento(), file.getOriginalFilename());
         DocumentoCargadoDTO doc = carga.subir(sesion, file);
-        if (!IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode)) {
+        if (!IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode) && tipo != null) {
           // OTRO lleva la descripción del usuario: va como tipo manual (la heurística no la guarda).
           if (com.lexia.api.modules.expedientes.documentos.LegalDocument.TIPO_OTRO.equals(tipo)) {
             carga.actualizarTipo(
@@ -532,18 +532,21 @@ public class IngestaMasivaEscrituracionService {
 
     final String docId;
     final String nombre;
+    final String tipoArchivo;
     if (StringUtils.hasText(targetId)) {
       carga.borrarOcr(sesion, targetId);
       StoredDoc replaced = carga.reemplazarArchivoOcr(sesion, targetId, file, tipo);
       docId = replaced.idDocumento();
       nombre = replaced.nombreOriginal();
+      tipoArchivo = tipo != null ? tipo : replaced.codigoTipoDocumento();
     } else {
       DocumentoCargadoDTO doc = carga.subir(sesion, file);
-      if (!IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode)) {
+      if (!IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode) && tipo != null) {
         carga.asignarTipoHeuristico(sesion, doc.idDocumento(), tipo);
       }
       docId = doc.idDocumento();
       nombre = doc.nombreOriginal();
+      tipoArchivo = tipo;
     }
 
     synchronized (fila) {
@@ -552,7 +555,7 @@ public class IngestaMasivaEscrituracionService {
         String id = targetId;
         fila.archivos.removeIf(archivo -> id.equals(archivo.fileId));
       }
-      fila.archivos.add(Archivo.nuevo(docId, nombre, tipo));
+      fila.archivos.add(Archivo.nuevo(docId, nombre, tipoArchivo));
       fila.ocrEstado = "PROCESANDO";
       fila.semaforo = "GRIS";
       fila.iaEstado = "PENDIENTE";
@@ -2271,14 +2274,12 @@ public class IngestaMasivaEscrituracionService {
     if (IngestionMode.FISICO_ESCANEADO.name().equals(fila.ingestionMode)) {
       return IngestionMode.EXPEDIENTE_FISICO_ESCANEADO;
     }
-    if (!StringUtils.hasText(tipo)) {
-      throw ApiException.badRequest("Cada archivo separado necesita un tipo documental.");
-    }
     if (StringUtils.hasText(nombreArchivo)
         && nombreArchivo.toLowerCase(Locale.ROOT).contains("papeleta")) {
       return "PAPELETA";
     }
-    return tipo.trim();
+    // Sin tipo: null; lo asigna la clasificación IA tras el OCR.
+    return StringUtils.hasText(tipo) ? tipo.trim() : null;
   }
 
   private static String mensaje(RuntimeException ex) {
@@ -2543,7 +2544,8 @@ public class IngestaMasivaEscrituracionService {
         if (!StringUtils.hasText(archivo.texto)) {
           continue;
         }
-        texto.append("=== DOCUMENTO: ").append(archivo.tipo).append(" ===\n");
+        String etiqueta = StringUtils.hasText(archivo.tipo) ? archivo.tipo : "SIN_TIPO";
+        texto.append("=== DOCUMENTO: ").append(etiqueta).append(" ===\n");
         texto.append(archivo.texto.trim()).append("\n\n");
       }
       return texto.toString().trim();
