@@ -135,7 +135,9 @@ public class CoactivaPlantillaDataMapper {
     // Firma el delegado vigente hoy (vacaciones, rotación de oficinas), no necesariamente el guardado.
     DelegadoFirmante.Eleccion firmante =
         DelegadoFirmante.elegir(
-            delegadoExpediente, delegadosDeOficina(tenantId, expediente.getOficinaCodigo()), LocalDate.now(zona));
+            delegadoExpediente,
+            delegadosDeOficina(tenantId, expediente.getOficinaCodigo(), LocalDate.now(zona)),
+            LocalDate.now(zona));
     if (firmante.motivo() != null) {
       LOG.info("Plantilla coactiva expediente={}: {}", expedienteId, firmante.motivo());
     }
@@ -164,12 +166,12 @@ public class CoactivaPlantillaDataMapper {
     return datos;
   }
 
-  private List<CoactivaDelegado> delegadosDeOficina(UUID tenantId, String oficinaCodigo) {
+  private List<CoactivaDelegado> delegadosDeOficina(UUID tenantId, String oficinaCodigo, LocalDate fecha) {
     if (oficinaCodigo == null) {
       return List.of();
     }
     List<UUID> ids =
-        asignaciones.findByOficina(tenantId, oficinaCodigo).stream()
+        asignaciones.findVigentes(tenantId, oficinaCodigo, fecha).stream()
             .map(CoactivaDelegadoOficina::getDelegadoId)
             .toList();
     return ids.isEmpty() ? List.of() : delegados.findByTenantIdAndIdIn(tenantId, ids);

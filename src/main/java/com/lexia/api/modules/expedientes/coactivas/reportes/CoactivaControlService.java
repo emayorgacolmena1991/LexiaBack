@@ -106,12 +106,12 @@ public class CoactivaControlService {
   public record ControlVista(long total, List<ConteoUec> porUec, List<ControlFila> filas, boolean recortada) {}
 
   @Transactional(readOnly = true)
-  public Descarga descargar(List<String> codigosOficina) {
+  public Descarga descargar(List<String> codigosOficina, UUID delegadoId) {
     authorization.requirePermission(CoactivaPermisos.LEER);
     UUID tenantId = AuthContext.require().tenantId();
     Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
     Set<String> elegidas = CoactivaMatrizService.oficinasElegidas(codigosOficina, catalogo);
-    List<Hoja> hojas = construir(tenantId, elegidas, catalogo);
+    List<Hoja> hojas = construir(tenantId, elegidas, catalogo, delegadoId);
     String oficina = elegidas.size() == 1 ? catalogo.get(elegidas.iterator().next()).getNombre() : null;
     try (InputStream plantilla = new ClassPathResource(CoactivaControlExcel.PLANTILLA).getInputStream()) {
       byte[] bytes = CoactivaControlExcel.generar(plantilla, hojas);
@@ -122,11 +122,12 @@ public class CoactivaControlService {
   }
 
   @Transactional(readOnly = true)
-  public ControlVista vista(List<String> codigosOficina) {
+  public ControlVista vista(List<String> codigosOficina, UUID delegadoId) {
     authorization.requirePermission(CoactivaPermisos.LEER);
     UUID tenantId = AuthContext.require().tenantId();
     Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
-    List<Hoja> hojas = construir(tenantId, CoactivaMatrizService.oficinasElegidas(codigosOficina, catalogo), catalogo);
+    List<Hoja> hojas =
+        construir(tenantId, CoactivaMatrizService.oficinasElegidas(codigosOficina, catalogo), catalogo, delegadoId);
     List<ControlFila> filas = new ArrayList<>();
     long total = 0;
     for (Hoja h : hojas) {
@@ -145,8 +146,10 @@ public class CoactivaControlService {
   }
 
   /** Una hoja por unidad coactiva (alfabético; sin UEC al final), juicios ordenados por sucursal y número. */
-  private List<Hoja> construir(UUID tenantId, Set<String> elegidas, Map<String, CoactivaOficina> catalogo) {
-    CoactivaBandejaService.Filtro filtro = new CoactivaBandejaService.Filtro(null, null, null, null, null, null, null);
+  private List<Hoja> construir(
+      UUID tenantId, Set<String> elegidas, Map<String, CoactivaOficina> catalogo, UUID delegadoId) {
+    CoactivaBandejaService.Filtro filtro =
+        new CoactivaBandejaService.Filtro(null, delegadoId, null, null, null, null, null);
     Specification<CoactivaExpediente> spec = CoactivaBandejaService.specification(tenantId, filtro);
     if (!elegidas.isEmpty()) {
       spec = spec.and((root, query, cb) -> root.get("oficinaCodigo").in(elegidas));
