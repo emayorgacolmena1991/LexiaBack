@@ -56,6 +56,10 @@ public class CaseParty {
     return party;
   }
 
+  public UUID getCaseId() {
+    return caseId;
+  }
+
   public UUID getId() {
     return id;
   }

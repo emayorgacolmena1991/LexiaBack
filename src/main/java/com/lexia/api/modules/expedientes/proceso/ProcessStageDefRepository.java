@@ -1,5 +1,6 @@
 package com.lexia.api.modules.expedientes.proceso;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -9,6 +10,9 @@ public interface ProcessStageDefRepository extends JpaRepository<ProcessStageDef
 
   List<ProcessStageDef> findByProcessDefinitionIdAndTenantIdOrderBySortOrderAsc(
       UUID processDefinitionId, UUID tenantId);
+
+  List<ProcessStageDef> findByProcessDefinitionIdInAndTenantIdOrderBySortOrderAsc(
+      Collection<UUID> processDefinitionIds, UUID tenantId);
 
   List<ProcessStageDef> findByProcessDefinitionIdAndTenantIdAndActiveTrueOrderBySortOrderAsc(
       UUID processDefinitionId, UUID tenantId);

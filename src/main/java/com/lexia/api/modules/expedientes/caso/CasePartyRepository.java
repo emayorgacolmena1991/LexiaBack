@@ -12,4 +12,7 @@ public interface CasePartyRepository extends JpaRepository<CaseParty, UUID> {
 
   Optional<CaseParty> findFirstByCaseIdAndTenantIdAndKindAndDeletedAtIsNull(
       UUID caseId, UUID tenantId, String kind);
+
+  List<CaseParty> findByCaseIdInAndTenantIdAndKindAndDeletedAtIsNullOrderByCreatedAtAsc(
+      java.util.Collection<UUID> caseIds, UUID tenantId, String kind);
 }

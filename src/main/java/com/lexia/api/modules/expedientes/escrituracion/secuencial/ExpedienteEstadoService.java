@@ -3,17 +3,21 @@ package com.lexia.api.modules.expedientes.escrituracion.secuencial;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.expedientes.caso.BorradorPromocionService;
+import com.lexia.api.modules.expedientes.caso.CaseStage;
+import com.lexia.api.modules.expedientes.caso.LegalCase;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.expedientes.documentos.ExtractedData;
 import com.lexia.api.modules.expedientes.documentos.ExtractedDataRepository;
 import com.lexia.api.modules.expedientes.caso.CaseStageRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.EscrituracionDtos.EstadoEscrituracion;
 import com.lexia.api.modules.expedientes.escrituracion.core.EscrituracionDtos.EstadoMinutaBorrador;
+import com.lexia.api.modules.expedientes.escrituracion.core.MinutaDraft;
 import com.lexia.api.modules.expedientes.escrituracion.core.MinutaDraftRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.ObservacionesPorDocumento;
 import com.lexia.api.modules.expedientes.escrituracion.core.TitleObservation;
 import com.lexia.api.modules.expedientes.escrituracion.core.TitleObservationRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.TitleStudyRepository;
+import com.lexia.api.modules.expedientes.escrituracion.core.TitleStudyRepository.EstudioResumen;
 import com.lexia.api.modules.expedientes.escrituracion.core.WritingFile;
 import com.lexia.api.modules.expedientes.escrituracion.core.WritingFileRepository;
 import com.lexia.api.modules.expedientes.proceso.ProcessStageDef;
@@ -30,12 +34,22 @@ import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Persona;
 import com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore;
 import com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore.DocumentoExtraidoDTO;
 import com.lexia.api.modules.identity.AuthorizationService;
+import com.lexia.api.modules.notary.NotaryRemision;
 import com.lexia.api.modules.notary.NotaryRemisionRepository;
+import com.lexia.api.modules.notary.NotaryTenantProfile;
+import com.lexia.api.modules.notary.NotaryTenantProfileRepository;
+import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.MinutaBandejaItem;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,6 +62,14 @@ import org.springframework.util.StringUtils;
 public class ExpedienteEstadoService {
 
   public record EtapaOperativa(String code, String label) {}
+
+  /** Resumen de la fila de escrituración: etapa, flujo de la pestaña y remisión/minutas. */
+  public record ResumenEscrituracion(
+      EtapaOperativa etapa,
+      String flujo,
+      UUID remisionId,
+      String notariaNombre,
+      List<MinutaBandejaItem> minutas) {}
 
   private static final Pattern OBS =
       Pattern.compile("^\\[(HIGH|MEDIUM|LOW)]\\s+([^:]+):\\s*(.*)$");
@@ -67,6 +89,7 @@ public class ExpedienteEstadoService {
   private final ObservacionesPorDocumento porDocumento;
   private final NotaryRemisionRepository notaryRemisiones;
   private final BorradorPromocionService promocion;
+  private final NotaryTenantProfileRepository profiles;
 
   public ExpedienteEstadoService(
       AuthorizationService authorization,
@@ -83,7 +106,8 @@ public class ExpedienteEstadoService {
       ProcessStageDefRepository stageDefs,
       ObservacionesPorDocumento porDocumento,
       NotaryRemisionRepository notaryRemisiones,
-      BorradorPromocionService promocion) {
+      BorradorPromocionService promocion,
+      NotaryTenantProfileRepository profiles) {
     this.authorization = authorization;
     this.legalCases = legalCases;
     this.writingFiles = writingFiles;
@@ -99,6 +123,7 @@ public class ExpedienteEstadoService {
     this.porDocumento = porDocumento;
     this.notaryRemisiones = notaryRemisiones;
     this.promocion = promocion;
+    this.profiles = profiles;
   }
 
   /**
@@ -112,40 +137,289 @@ public class ExpedienteEstadoService {
   }
 
   @Transactional(readOnly = true)
-  public EtapaOperativa etapaOperativa(
-      com.lexia.api.modules.expedientes.caso.LegalCase legalCase, UUID tenantId) {
-    UUID caseId = legalCase.getId();
-    if (notaryRemisiones
-        .findFirstByFirmTenantIdAndFirmLegalCaseIdOrderByEmitidoEnDesc(tenantId, caseId)
-        .isPresent()) {
-      return new EtapaOperativa("notary", "Notaría");
+  public EtapaOperativa etapaOperativa(LegalCase legalCase, UUID tenantId) {
+    return etapasOperativasDeCasos(List.of(legalCase), tenantId).get(legalCase.getId());
+  }
+
+  /** Etapa operativa por id de expediente del tenant (una consulta por tabla, no por caso). */
+  @Transactional(readOnly = true)
+  public Map<UUID, EtapaOperativa> etapasOperativas(Collection<UUID> caseIds, UUID tenantId) {
+    if (caseIds == null || caseIds.isEmpty()) {
+      return Map.of();
+    }
+    return etapasOperativasDeCasos(
+        legalCases.findByIdInAndTenantIdAndDeletedAtIsNull(caseIds, tenantId), tenantId);
+  }
+
+  /** Igual que {@link #etapasOperativas} pero para expedientes ya cargados (no relee la tabla). */
+  @Transactional(readOnly = true)
+  public Map<UUID, EtapaOperativa> etapasOperativasDeCasos(
+      Collection<LegalCase> casos, UUID tenantId) {
+    if (casos.isEmpty()) {
+      return Map.of();
+    }
+    Lote lote = cargarLote(casos, tenantId);
+    Map<UUID, EtapaOperativa> out = new HashMap<>();
+    for (LegalCase legalCase : casos) {
+      UUID caseId = legalCase.getId();
+      WritingFile file = lote.filePorCaso().get(caseId);
+      out.put(
+          caseId,
+          decidirEtapa(
+              lote.remisionesPorCaso().containsKey(caseId),
+              lote.stagePorCaso().get(caseId),
+              defsDe(lote, legalCase),
+              hasDraft(lote, file),
+              hasEstudio(lote, file),
+              hasProducto(legalCase, file)));
+    }
+    return out;
+  }
+
+  /**
+   * Etapa, flujo de la bandeja, remisión y minutas generadas por expediente. Mismas reglas que el
+   * front tenía en flujoDe, con los datos del lote: sin consultas por fila.
+   */
+  @Transactional(readOnly = true)
+  public Map<UUID, ResumenEscrituracion> resumenesEscrituracion(
+      Collection<LegalCase> casos, UUID tenantId) {
+    if (casos.isEmpty()) {
+      return Map.of();
+    }
+    Lote lote = cargarLote(casos, tenantId);
+    List<UUID> ids = casos.stream().map(LegalCase::getId).toList();
+    Set<UUID> conDatos = new HashSet<>(extractedData.findCaseIdsConDatos(tenantId, ids));
+    List<UUID> ultimosEstudios =
+        lote.studiesPorFile().values().stream().filter(l -> !l.isEmpty()).map(l -> l.get(0).getId()).toList();
+    Set<UUID> conAbiertas =
+        ultimosEstudios.isEmpty()
+            ? Set.of()
+            : new HashSet<>(titleObservations.findTitleStudyIdsConObservacionesAbiertas(tenantId, ultimosEstudios));
+    boolean puedeVerRemision = puedeLeerRemisiones();
+    Map<UUID, NotaryRemision> ultimaRemision = new HashMap<>();
+    if (puedeVerRemision) {
+      for (Map.Entry<UUID, List<NotaryRemision>> e : lote.remisionesPorCaso().entrySet()) {
+        ultimaRemision.put(e.getKey(), e.getValue().get(0));
+      }
+    }
+    Map<UUID, String> nombresNotaria = nombresDeNotarias(ultimaRemision.values());
+
+    Map<UUID, ResumenEscrituracion> out = new HashMap<>();
+    for (LegalCase legalCase : casos) {
+      UUID caseId = legalCase.getId();
+      WritingFile file = lote.filePorCaso().get(caseId);
+      boolean hasDraft = hasDraft(lote, file);
+      boolean hasEstudio = hasEstudio(lote, file);
+      boolean hasProducto = hasProducto(legalCase, file);
+      ProcessStageDef stage = lote.stagePorCaso().get(caseId);
+      int wizard =
+          wizardStep(
+              stage == null ? null : stage.getCode(),
+              stage == null ? 1 : Math.max(stage.getSortOrder(), 1),
+              hasDraft,
+              hasEstudio,
+              conDatos.contains(caseId),
+              hasProducto);
+      EtapaOperativa etapa =
+          decidirEtapa(
+              lote.remisionesPorCaso().containsKey(caseId),
+              stage,
+              defsDe(lote, legalCase),
+              hasDraft,
+              hasEstudio,
+              hasProducto);
+
+      NotaryRemision remision = ultimaRemision.get(caseId);
+      String remisionEstado = remision == null ? null : remision.getEstado();
+      boolean notaria =
+          remisionEstado != null
+              && !remisionEstado.isEmpty()
+              && !"DEVUELTO_AL_BUFETE".equals(remisionEstado);
+      String regularizacion = file == null ? null : file.getEstadoRegularizacion();
+      boolean regularizando =
+          regularizacion != null && !regularizacion.isEmpty() && !"PROCESO_REGULAR".equals(regularizacion);
+      boolean observacionesAbiertas =
+          hasEstudio && conAbiertas.contains(lote.studiesPorFile().get(file.getId()).get(0).getId());
+
+      String flujo;
+      if (notaria) {
+        flujo = "notaria";
+      } else if (hasDraft || wizard >= 5) {
+        flujo = "minutas";
+      } else if (regularizando || observacionesAbiertas) {
+        flujo = "subsanacion";
+      } else if (wizard >= 3) {
+        flujo = "estudio";
+      } else {
+        flujo = "recepcion";
+      }
+
+      List<MinutaBandejaItem> minutas =
+          hasDraft
+              ? lote.draftsPorFile().get(file.getId()).stream()
+                  .filter(ExpedienteEstadoService::esGenerada)
+                  .map(d -> new MinutaBandejaItem(d.getId(), d.getTemplateKind()))
+                  .toList()
+              : List.of();
+      out.put(
+          caseId,
+          new ResumenEscrituracion(
+              etapa,
+              flujo,
+              remision == null ? null : remision.getId(),
+              remision == null ? "" : nombresNotaria.getOrDefault(remision.getNotaryTenantId(), ""),
+              minutas));
+    }
+    return out;
+  }
+
+  /** Mismo permiso que la lectura de remisiones del bufete (exigirLecturaDelBufete). */
+  private boolean puedeLeerRemisiones() {
+    return authorization.hasPermission("escrituracion:notaria:asignar")
+        || authorization.hasPermission("notaria:remision:leer")
+        || authorization.hasPermission("escrituracion:notaria:enviar");
+  }
+
+  private Map<UUID, String> nombresDeNotarias(Collection<NotaryRemision> remisiones) {
+    List<UUID> notarias =
+        remisiones.stream().map(NotaryRemision::getNotaryTenantId).filter(Objects::nonNull).distinct().toList();
+    Map<UUID, String> out = new HashMap<>();
+    if (!notarias.isEmpty()) {
+      for (NotaryTenantProfile perfil : profiles.findAllById(notarias)) {
+        out.put(perfil.getTenantId(), perfil.getOfficialName());
+      }
+    }
+    return out;
+  }
+
+  private static boolean esGenerada(MinutaDraft draft) {
+    String status = draft.getStatus() == null ? "" : draft.getStatus().toUpperCase(Locale.ROOT);
+    boolean descargable =
+        draft.getStoragePath() != null && !draft.getStoragePath().isBlank();
+    return "DRAFT_GENERATED".equals(status) || "READY".equals(status) || descargable;
+  }
+
+  private static boolean hasDraft(Lote lote, WritingFile file) {
+    return file != null && !lote.draftsPorFile().getOrDefault(file.getId(), List.of()).isEmpty();
+  }
+
+  private static boolean hasEstudio(Lote lote, WritingFile file) {
+    return file != null && !lote.studiesPorFile().getOrDefault(file.getId(), List.of()).isEmpty();
+  }
+
+  private static boolean hasProducto(LegalCase legalCase, WritingFile file) {
+    return StringUtils.hasText(legalCase.getProductCode())
+        || (file != null && StringUtils.hasText(file.getProductCode()));
+  }
+
+  private static List<ProcessStageDef> defsDe(Lote lote, LegalCase legalCase) {
+    UUID proceso = legalCase.getProcessDefinitionId();
+    return proceso == null ? List.of() : lote.defsPorProceso().getOrDefault(proceso, List.of());
+  }
+
+  /** Datos del lote: cada tabla se consulta una vez para todos los casos. */
+  private record Lote(
+      Map<UUID, List<NotaryRemision>> remisionesPorCaso,
+      Map<UUID, ProcessStageDef> stagePorCaso,
+      Map<UUID, List<ProcessStageDef>> defsPorProceso,
+      Map<UUID, WritingFile> filePorCaso,
+      Map<UUID, List<MinutaDraft>> draftsPorFile,
+      Map<UUID, List<EstudioResumen>> studiesPorFile) {}
+
+  private Lote cargarLote(Collection<LegalCase> casos, UUID tenantId) {
+    List<UUID> ids = casos.stream().map(LegalCase::getId).toList();
+    Map<UUID, List<NotaryRemision>> remisiones = new HashMap<>();
+    for (NotaryRemision remision : notaryRemisiones.findByFirmTenantIdAndFirmLegalCaseIdIn(tenantId, ids)) {
+      if (tenantId.equals(remision.getFirmTenantId())) {
+        remisiones.computeIfAbsent(remision.getFirmLegalCaseId(), k -> new ArrayList<>()).add(remision);
+      }
+    }
+    // Última remisión primero (emitidoEn DESC, nulos primero como Postgres).
+    Comparator<NotaryRemision> porEmision =
+        Comparator.comparing(NotaryRemision::getEmitidoEn, Comparator.nullsFirst(Comparator.reverseOrder()));
+    remisiones.values().forEach(l -> l.sort(porEmision));
+
+    Map<UUID, ProcessStageDef> stagePorCaso = stagesDeCasos(casos, tenantId);
+
+    List<UUID> procesos =
+        casos.stream().map(LegalCase::getProcessDefinitionId).filter(Objects::nonNull).distinct().toList();
+    Map<UUID, List<ProcessStageDef>> defsPorProceso = new HashMap<>();
+    if (!procesos.isEmpty()) {
+      for (ProcessStageDef def :
+          stageDefs.findByProcessDefinitionIdInAndTenantIdOrderBySortOrderAsc(procesos, tenantId)) {
+        defsPorProceso.computeIfAbsent(def.getProcessDefinitionId(), k -> new ArrayList<>()).add(def);
+      }
     }
 
-    ProcessStageDef stage = resolveStage(legalCase, tenantId);
+    List<WritingFile> files = writingFiles.findByCaseIdInAndTenantIdAndDeletedAtIsNull(ids, tenantId);
+    Map<UUID, WritingFile> filePorCaso = new HashMap<>();
+    for (WritingFile file : files) {
+      filePorCaso.putIfAbsent(file.getCaseId(), file);
+    }
+    List<UUID> fileIds = files.stream().map(WritingFile::getId).toList();
+    Map<UUID, List<MinutaDraft>> drafts = new HashMap<>();
+    Map<UUID, List<EstudioResumen>> studies = new HashMap<>();
+    if (!fileIds.isEmpty()) {
+      for (MinutaDraft draft :
+          minutaDrafts.findByWritingFileIdInAndTenantIdOrderByCreatedAtAsc(fileIds, tenantId)) {
+        drafts.computeIfAbsent(draft.getWritingFileId(), k -> new ArrayList<>()).add(draft);
+      }
+      for (EstudioResumen study : titleStudies.findByWritingFileIdInAndTenantId(fileIds, tenantId)) {
+        studies.computeIfAbsent(study.getWritingFileId(), k -> new ArrayList<>()).add(study);
+      }
+      // Último estudio primero (createdAt DESC).
+      Comparator<EstudioResumen> porFecha =
+          Comparator.comparing(EstudioResumen::getCreatedAt, Comparator.nullsFirst(Comparator.reverseOrder()));
+      studies.values().forEach(l -> l.sort(porFecha));
+    }
+    return new Lote(remisiones, stagePorCaso, defsPorProceso, filePorCaso, drafts, studies);
+  }
+
+  private Map<UUID, ProcessStageDef> stagesDeCasos(Collection<LegalCase> casos, UUID tenantId) {
+    List<UUID> stageIds =
+        casos.stream().map(LegalCase::getCurrentStageId).filter(Objects::nonNull).distinct().toList();
+    if (stageIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<UUID, UUID> defIdPorStage = new HashMap<>();
+    for (CaseStage stage : caseStages.findByIdInAndTenantId(stageIds, tenantId)) {
+      defIdPorStage.put(stage.getId(), stage.getStageDefId());
+    }
+    List<UUID> defIds = defIdPorStage.values().stream().filter(Objects::nonNull).distinct().toList();
+    Map<UUID, ProcessStageDef> defs = new HashMap<>();
+    if (!defIds.isEmpty()) {
+      for (ProcessStageDef def : stageDefs.findAllById(defIds)) {
+        defs.put(def.getId(), def);
+      }
+    }
+    Map<UUID, ProcessStageDef> out = new HashMap<>();
+    for (LegalCase legalCase : casos) {
+      UUID defId = defIdPorStage.get(legalCase.getCurrentStageId());
+      if (defId != null && defs.containsKey(defId)) {
+        out.put(legalCase.getId(), defs.get(defId));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Regla única de etapa operativa: la usan el caso individual y el lote. Solo decide con datos ya
+   * cargados; no consulta nada.
+   */
+  static EtapaOperativa decidirEtapa(
+      boolean conRemision,
+      ProcessStageDef stage,
+      List<ProcessStageDef> defsDelProceso,
+      boolean hasDraft,
+      boolean hasEstudio,
+      boolean hasProducto) {
+    if (conRemision) {
+      return new EtapaOperativa("notary", "Notaría");
+    }
     String etapaCodigo = stage == null ? "e1" : stage.getCode();
     int etapaIndex = stage == null ? 1 : Math.max(stage.getSortOrder(), 1);
 
-    WritingFile file =
-        writingFiles.findByCaseIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId).orElse(null);
-    boolean hasDraft = false;
-    boolean hasEstudio = false;
-    if (file != null) {
-      hasDraft =
-          minutaDrafts
-              .findFirstByWritingFileIdAndTenantIdOrderByCreatedAtDesc(file.getId(), tenantId)
-              .isPresent();
-      hasEstudio =
-          titleStudies
-              .findFirstByWritingFileIdAndTenantIdOrderByCreatedAtDesc(file.getId(), tenantId)
-              .isPresent();
-    }
-    boolean hasProducto =
-        StringUtils.hasText(legalCase.getProductCode())
-            || (file != null && StringUtils.hasText(file.getProductCode()));
-
-    int wizard =
-        wizardStep(
-            etapaCodigo, etapaIndex, hasDraft, hasEstudio, false, hasProducto);
+    int wizard = wizardStep(etapaCodigo, etapaIndex, hasDraft, hasEstudio, false, hasProducto);
 
     String effectiveCode =
         switch (wizard) {
@@ -159,22 +433,16 @@ public class ExpedienteEstadoService {
     if (stage != null && effectiveCode.equalsIgnoreCase(stage.getCode())) {
       label = stage.getLabel();
     } else {
-      label =
-          etiquetaPorCodigoEtapa(
-              legalCase.getProcessDefinitionId(), tenantId, effectiveCode, stage);
+      label = etiquetaPorCodigo(defsDelProceso, effectiveCode, stage);
     }
     return new EtapaOperativa(effectiveCode.toLowerCase(Locale.ROOT), label);
   }
 
-  private String etiquetaPorCodigoEtapa(
-      UUID processDefinitionId, UUID tenantId, String code, ProcessStageDef currentFallback) {
-    if (processDefinitionId != null) {
-      for (ProcessStageDef def :
-          stageDefs.findByProcessDefinitionIdAndTenantIdOrderBySortOrderAsc(
-              processDefinitionId, tenantId)) {
-        if (code.equalsIgnoreCase(def.getCode())) {
-          return def.getLabel();
-        }
+  private static String etiquetaPorCodigo(
+      List<ProcessStageDef> defs, String code, ProcessStageDef currentFallback) {
+    for (ProcessStageDef def : defs) {
+      if (code.equalsIgnoreCase(def.getCode())) {
+        return def.getLabel();
       }
     }
     return switch (code.toLowerCase(Locale.ROOT)) {
