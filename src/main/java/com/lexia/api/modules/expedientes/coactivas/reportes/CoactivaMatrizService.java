@@ -49,6 +49,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -82,6 +83,8 @@ public class CoactivaMatrizService {
   private final CoactivaAnalisisRepository analisis;
   private final CoactivaDiagnosticoParser parser;
   private final AppUserRepository usuarios;
+  private final CoactivaInformeMensualRepository informes;
+  private final CoactivaInformeOficinaRepository informeOficinas;
   private final ZoneId zona;
 
   public CoactivaMatrizService(
@@ -99,6 +102,8 @@ public class CoactivaMatrizService {
       CoactivaAnalisisRepository analisis,
       CoactivaDiagnosticoParser parser,
       AppUserRepository usuarios,
+      CoactivaInformeMensualRepository informes,
+      CoactivaInformeOficinaRepository informeOficinas,
       @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.authorization = authorization;
     this.expedientes = expedientes;
@@ -114,6 +119,8 @@ public class CoactivaMatrizService {
     this.analisis = analisis;
     this.parser = parser;
     this.usuarios = usuarios;
+    this.informes = informes;
+    this.informeOficinas = informeOficinas;
     this.zona = ZoneId.of(zonaHoraria);
   }
 
@@ -160,7 +167,7 @@ public class CoactivaMatrizService {
     UUID tenantId = AuthContext.require().tenantId();
     Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
     Set<String> elegidas = oficinasElegidas(codigosOficina, catalogo);
-    Matriz matriz = construir(tenantId, filtro, elegidas, catalogo);
+    Matriz matriz = construir(tenantId, filtro, elegidas, catalogo, null);
     String sufijo = elegidas.size() == 1 ? catalogo.get(elegidas.iterator().next()).getNombre() : null;
     try (InputStream plantilla = new ClassPathResource(CoactivaMatrizExcel.PLANTILLA).getInputStream()) {
       byte[] bytes = CoactivaMatrizExcel.generar(plantilla, matriz.filas(), matriz.intervinientes());
@@ -175,7 +182,7 @@ public class CoactivaMatrizService {
     authorization.requirePermission(CoactivaPermisos.LEER);
     UUID tenantId = AuthContext.require().tenantId();
     Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
-    Matriz matriz = construir(tenantId, filtro, oficinasElegidas(codigosOficina, catalogo), catalogo);
+    Matriz matriz = construir(tenantId, filtro, oficinasElegidas(codigosOficina, catalogo), catalogo, null);
     List<VistaFila> filas =
         matriz.filas().stream()
             .limit(MAX_VISTA)
@@ -183,6 +190,286 @@ public class CoactivaMatrizService {
             .toList();
     long sinEtapa = matriz.filas().stream().filter(f -> f.etapa() == null).count();
     return new Vista(matriz.filas().size(), sinEtapa, matriz.porOficina(), filas, matriz.filas().size() > MAX_VISTA);
+  }
+
+  // ---- Informe mensual por oficina: mes, búsqueda y columnas elegidas ----
+
+  /**
+   * {@code columnas} vacío = el Excel oficial (43 columnas, cabecera de 3 filas); si no, un Excel
+   * simple con esas columnas en ese orden.
+   */
+  public record InformePedido(YearMonth periodo, String oficina, String q, List<String> columnas, String vista) {
+
+    public InformePedido(YearMonth periodo, String oficina, String q, List<String> columnas) {
+      this(periodo, oficina, q, columnas, null);
+    }
+
+    /** Con columnas elegidas es un filtro del informe completo: sale solo de lo que está en el informe. */
+    boolean filtrado() {
+      return columnas != null && !columnas.isEmpty();
+    }
+  }
+
+  /**
+   * La vista previa: el Excel tal como se descarga y cuántos juicios no tienen etapa confirmada.
+   * {@code origen}: {@link #ORIGEN_INFORME} si sale de la foto guardada en el informe del mes,
+   * {@link #ORIGEN_VIVO} si se calcula ahora (oficina aún no agregada).
+   */
+  public record InformeVista(CoactivaExcelVista.Vista excel, int total, long sinEtapaConfirmada, String origen) {}
+
+  public static final String ORIGEN_INFORME = "INFORME";
+  public static final String ORIGEN_VIVO = "VIVO";
+
+  private record FilasInforme(List<Fila> filas, String origen) {}
+
+  public record ColumnaItem(String clave, String nombre, String bloque, boolean banco) {}
+
+  public List<ColumnaItem> columnasInforme() {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    return CoactivaInformeColumnas.catalogo().stream()
+        .map(c -> new ColumnaItem(c.clave(), c.nombre(), c.bloque(), c.banco()))
+        .toList();
+  }
+
+  /**
+   * Excel de una oficina: su foto si ya está en el informe del mes; si no, calculado ahora. Sin
+   * oficina, un .zip con un Excel por cada oficina agregada al informe.
+   */
+  @Transactional(readOnly = true)
+  public Descarga descargarInforme(InformePedido pedido) {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    UUID tenantId = AuthContext.require().tenantId();
+    Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
+    YearMonth periodo = periodo(pedido);
+    if (pedido.filtrado()) {
+      String codigo = codigoPedido(pedido, catalogo);
+      List<Fila> filas = filasDelInforme(tenantId, catalogo, codigo, pedido, periodo, true);
+      return new Descarga(
+          nombreArchivo(prefijoVista(pedido.vista()), codigo == null ? null : catalogo.get(codigo).getNombre(), periodo),
+          excelInforme(filas, pedido.columnas()));
+    }
+    if (pedido.oficina() == null || pedido.oficina().isBlank()) {
+      return zip(tenantId, catalogo, pedido, periodo);
+    }
+    String codigo = oficinasElegidas(List.of(pedido.oficina()), catalogo).iterator().next();
+    FilasInforme f = filasDeOficina(tenantId, catalogo, codigo, pedido, periodo);
+    return new Descarga(
+        nombreArchivo(catalogo.get(codigo).getNombre(), periodo), excelInforme(f.filas(), pedido.columnas()));
+  }
+
+  @Transactional(readOnly = true)
+  public InformeVista vistaInforme(InformePedido pedido) {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    UUID tenantId = AuthContext.require().tenantId();
+    Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
+    YearMonth periodo = periodo(pedido);
+    String oficina = null;
+    String prefijo = "INFORME_MENSUAL";
+    FilasInforme f;
+    if (pedido.filtrado()) {
+      String codigo = codigoPedido(pedido, catalogo);
+      oficina = codigo == null ? null : catalogo.get(codigo).getNombre();
+      prefijo = prefijoVista(pedido.vista());
+      f = new FilasInforme(filasDelInforme(tenantId, catalogo, codigo, pedido, periodo, false), ORIGEN_INFORME);
+    } else if (pedido.oficina() == null || pedido.oficina().isBlank()) {
+      f = filasDeTodas(tenantId, catalogo, pedido, periodo);
+    } else {
+      String codigo = oficinasElegidas(List.of(pedido.oficina()), catalogo).iterator().next();
+      oficina = catalogo.get(codigo).getNombre();
+      f = filasDeOficina(tenantId, catalogo, codigo, pedido, periodo);
+    }
+    byte[] bytes = excelInforme(f.filas(), pedido.columnas());
+    boolean oficial = pedido.columnas() == null || pedido.columnas().isEmpty();
+    CoactivaExcelVista.Vista excel =
+        CoactivaExcelVista.leer(
+            nombreArchivo(prefijo, oficina, periodo), bytes, Map.of(CoactivaMatrizExcel.HOJA, oficial ? 3 : 1), 1);
+    long sinEtapa = f.filas().stream().filter(x -> x.etapa() == null).count();
+    return new InformeVista(excel, f.filas().size(), sinEtapa, f.origen());
+  }
+
+  private static String codigoPedido(InformePedido pedido, Map<String, CoactivaOficina> catalogo) {
+    return pedido.oficina() == null || pedido.oficina().isBlank()
+        ? null
+        : oficinasElegidas(List.of(pedido.oficina()), catalogo).iterator().next();
+  }
+
+  /** {@code INFORME_ETAPAS}, {@code INFORME_OFICIOS}...; sin vista, {@code INFORME_MENSUAL}. */
+  static String prefijoVista(String vista) {
+    String limpio =
+        vista == null
+            ? ""
+            : vista.trim().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]+", "_").replaceAll("^_+|_+$", "");
+    if (limpio.length() > 20) {
+      limpio = limpio.substring(0, 20);
+    }
+    return limpio.isEmpty() ? "INFORME_MENSUAL" : "INFORME_" + limpio;
+  }
+
+  /**
+   * Filas de los filtros del informe (Etapas, Oficios, Mi vista): solo lo que está en el informe del
+   * mes; de una oficina o, sin oficina, de todas las agregadas juntas. {@code estricto}: para descargar,
+   * avisa si no hay nada; para la vista previa, devuelve vacío.
+   */
+  private List<Fila> filasDelInforme(
+      UUID tenantId,
+      Map<String, CoactivaOficina> catalogo,
+      String codigo,
+      InformePedido pedido,
+      YearMonth periodo,
+      boolean estricto) {
+    Optional<CoactivaInformeMensual> informe = informes.findByTenantIdAndPeriodo(tenantId, periodo.toString());
+    if (informe.isEmpty()) {
+      if (estricto) throw ApiException.badRequest("Aún no hay informe de " + periodo + ".");
+      return List.of();
+    }
+    if (codigo != null) {
+      Optional<CoactivaInformeOficina> foto =
+          informeOficinas.findByTenantIdAndInformeIdAndOficinaCodigo(tenantId, informe.get().getId(), codigo);
+      if (foto.isEmpty()) {
+        if (estricto) throw ApiException.badRequest(catalogo.get(codigo).getNombre() + " no está en el informe.");
+        return List.of();
+      }
+      return buscar(CoactivaInformeFoto.leer(foto.get().getFilas()), pedido.q());
+    }
+    Map<String, List<Fila>> fotos = fotos(tenantId, informe.get(), catalogo);
+    if (fotos.isEmpty() && estricto) {
+      throw ApiException.badRequest("El informe de " + periodo + " todavía no tiene oficinas.");
+    }
+    List<Fila> filas = new ArrayList<>();
+    fotos.values().forEach(lista -> filas.addAll(buscar(lista, pedido.q())));
+    return filas;
+  }
+
+  /** Filas de una oficina al cierre del mes, calculadas ahora: lo que se guarda al agregarla al informe. */
+  List<Fila> filasParaInforme(UUID tenantId, String codigo, YearMonth periodo) {
+    Map<String, CoactivaOficina> catalogo = catalogo(tenantId);
+    return construir(tenantId, filtroInforme(null), Set.of(codigo), catalogo, periodo).filas();
+  }
+
+  Map<String, CoactivaOficina> oficinasDe(UUID tenantId) {
+    return catalogo(tenantId);
+  }
+
+  private FilasInforme filasDeOficina(
+      UUID tenantId, Map<String, CoactivaOficina> catalogo, String codigo, InformePedido pedido, YearMonth periodo) {
+    Optional<CoactivaInformeOficina> foto =
+        informes
+            .findByTenantIdAndPeriodo(tenantId, periodo.toString())
+            .flatMap(i -> informeOficinas.findByTenantIdAndInformeIdAndOficinaCodigo(tenantId, i.getId(), codigo));
+    if (foto.isPresent()) {
+      return new FilasInforme(buscar(CoactivaInformeFoto.leer(foto.get().getFilas()), pedido.q()), ORIGEN_INFORME);
+    }
+    return new FilasInforme(
+        construir(tenantId, filtroInforme(pedido), Set.of(codigo), catalogo, periodo).filas(), ORIGEN_VIVO);
+  }
+
+  /** Todas: las oficinas agregadas al informe del mes; sin informe, todas calculadas ahora. */
+  private FilasInforme filasDeTodas(
+      UUID tenantId, Map<String, CoactivaOficina> catalogo, InformePedido pedido, YearMonth periodo) {
+    Optional<CoactivaInformeMensual> informe = informes.findByTenantIdAndPeriodo(tenantId, periodo.toString());
+    if (informe.isEmpty()) {
+      return new FilasInforme(
+          construir(tenantId, filtroInforme(pedido), Set.of(), catalogo, periodo).filas(), ORIGEN_VIVO);
+    }
+    List<Fila> filas = new ArrayList<>();
+    fotos(tenantId, informe.get(), catalogo).values().forEach(lista -> filas.addAll(buscar(lista, pedido.q())));
+    return new FilasInforme(filas, ORIGEN_INFORME);
+  }
+
+  /** Fotos de las oficinas del informe, en el orden del catálogo de oficinas. */
+  private Map<String, List<Fila>> fotos(
+      UUID tenantId, CoactivaInformeMensual informe, Map<String, CoactivaOficina> catalogo) {
+    Map<String, CoactivaInformeOficina> porCodigo = new LinkedHashMap<>();
+    informeOficinas.findByTenantIdAndInformeId(tenantId, informe.getId())
+        .forEach(o -> porCodigo.put(o.getOficinaCodigo(), o));
+    Map<String, List<Fila>> fotos = new LinkedHashMap<>();
+    for (String codigo : catalogo.keySet()) {
+      CoactivaInformeOficina o = porCodigo.remove(codigo);
+      if (o != null) {
+        fotos.put(catalogo.get(codigo).getNombre(), CoactivaInformeFoto.leer(o.getFilas()));
+      }
+    }
+    porCodigo.values().forEach(o -> fotos.put(o.getOficinaCodigo(), CoactivaInformeFoto.leer(o.getFilas())));
+    return fotos;
+  }
+
+  /** Búsqueda sobre la foto: operación, juicio, cliente o delegado (sin tildes ni mayúsculas). */
+  static List<Fila> buscar(List<Fila> filas, String q) {
+    String buscado = normalizar(q);
+    if (buscado.isEmpty()) {
+      return filas;
+    }
+    return filas.stream()
+        .filter(
+            f ->
+                java.util.stream.Stream.of(f.operacion(), f.juicio(), f.cliente(), f.delegado())
+                    .anyMatch(v -> normalizar(v).contains(buscado)))
+        .toList();
+  }
+
+  private static String normalizar(String texto) {
+    if (texto == null) {
+      return "";
+    }
+    return java.text.Normalizer.normalize(texto.trim(), java.text.Normalizer.Form.NFD)
+        .replaceAll("\\p{M}", "")
+        .toLowerCase(java.util.Locale.ROOT);
+  }
+
+  private Descarga zip(
+      UUID tenantId, Map<String, CoactivaOficina> catalogo, InformePedido pedido, YearMonth periodo) {
+    Map<String, List<Fila>> porOficina = new LinkedHashMap<>();
+    Optional<CoactivaInformeMensual> informe = informes.findByTenantIdAndPeriodo(tenantId, periodo.toString());
+    if (informe.isPresent()) {
+      fotos(tenantId, informe.get(), catalogo).forEach((nombre, filas) -> porOficina.put(nombre, buscar(filas, pedido.q())));
+      if (porOficina.isEmpty()) {
+        throw ApiException.badRequest("El informe de " + periodo + " todavía no tiene oficinas.");
+      }
+    } else {
+      for (Fila f : construir(tenantId, filtroInforme(pedido), Set.of(), catalogo, periodo).filas()) {
+        porOficina.computeIfAbsent(f.oficina() == null ? "SIN OFICINA" : f.oficina(), k -> new ArrayList<>()).add(f);
+      }
+    }
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+      for (Map.Entry<String, List<Fila>> grupo : porOficina.entrySet()) {
+        zip.putNextEntry(new java.util.zip.ZipEntry(nombreArchivo(grupo.getKey(), periodo)));
+        zip.write(excelInforme(grupo.getValue(), pedido.columnas()));
+        zip.closeEntry();
+      }
+    } catch (IOException ex) {
+      throw new UncheckedIOException("No se pudo generar el zip del informe", ex);
+    }
+    return new Descarga("INFORME_MENSUAL_%s.zip".formatted(periodo), out.toByteArray());
+  }
+
+  private static byte[] excelInforme(List<Fila> filas, List<String> columnas) {
+    if (columnas != null && !columnas.isEmpty()) {
+      return CoactivaInformeColumnas.generar(filas, CoactivaInformeColumnas.elegir(columnas));
+    }
+    try (InputStream plantilla = new ClassPathResource(CoactivaMatrizExcel.PLANTILLA).getInputStream()) {
+      return CoactivaMatrizExcel.generarOficial(plantilla, filas);
+    } catch (IOException ex) {
+      throw new UncheckedIOException("No se pudo generar el informe", ex);
+    }
+  }
+
+  private YearMonth periodo(InformePedido pedido) {
+    return periodo(pedido.periodo());
+  }
+
+  /** El mes pedido (por defecto el actual); no puede ser futuro. */
+  YearMonth periodo(YearMonth pedido) {
+    YearMonth actual = YearMonth.now(zona);
+    YearMonth periodo = pedido == null ? actual : pedido;
+    if (periodo.isAfter(actual)) {
+      throw ApiException.badRequest("El mes del informe no puede ser posterior al actual.");
+    }
+    return periodo;
+  }
+
+  private static CoactivaBandejaService.Filtro filtroInforme(InformePedido pedido) {
+    return new CoactivaBandejaService.Filtro(null, null, null, null, null, pedido == null ? null : pedido.q(), null);
   }
 
   // ---- Informe de etapas procesales (dos meses comparados) ----
@@ -439,17 +726,27 @@ public class CoactivaMatrizService {
     return elegidas;
   }
 
+  /**
+   * Filas de BASE GENERAL. Con {@code periodo}, foto al cierre de ese mes: no entran los expedientes
+   * creados después, la etapa es la confirmada a esa fecha, la anterior es la del cierre del mes
+   * previo y la última actuación no pasa de ese día. Sin periodo, el estado actual.
+   */
   private Matriz construir(
       UUID tenantId,
       CoactivaBandejaService.Filtro filtro,
       Set<String> elegidas,
-      Map<String, CoactivaOficina> catalogo) {
+      Map<String, CoactivaOficina> catalogo,
+      YearMonth periodo) {
+    LocalDate fin = periodo == null ? null : periodo.atEndOfMonth();
+    LocalDate finAnterior = periodo == null ? null : periodo.minusMonths(1).atEndOfMonth();
     Specification<CoactivaExpediente> spec = CoactivaBandejaService.specification(tenantId, filtro);
     if (!elegidas.isEmpty()) {
       spec = spec.and((root, query, cb) -> root.get("oficinaCodigo").in(elegidas));
     }
     List<CoactivaExpediente> lista =
-        expedientes.findAll(spec, Sort.by(Sort.Direction.ASC, "oficinaCodigo", "nroJuicio"));
+        expedientes.findAll(spec, Sort.by(Sort.Direction.ASC, "oficinaCodigo", "nroJuicio")).stream()
+            .filter(e -> fin == null || e.getCreatedAt() == null || !e.getCreatedAt().atZone(zona).toLocalDate().isAfter(fin))
+            .toList();
     List<UUID> ids = lista.stream().map(CoactivaExpediente::getId).toList();
 
     Map<UUID, List<CoactivaParticipante>> personas =
@@ -506,7 +803,17 @@ public class CoactivaMatrizService {
       CoactivaDelegado delegado = e.getDelegadoId() == null ? null : delegadosPorId.get(e.getDelegadoId());
       CoactivaParticipante deudor =
           gente.stream().filter(p -> CoactivaParticipante.DEUDOR.equals(p.getRol())).findFirst().orElse(null);
-      CoactivaEtapaHistorial ultimoCambio = ultimo(cambios.get(e.getId()));
+      List<CoactivaEtapaHistorial> hist = cambios.getOrDefault(e.getId(), List.of());
+      CoactivaEtapaHistorial ultimoCambio = fin == null ? ultimo(hist) : ultimoHasta(hist, fin);
+      String etapa = fin == null ? etapa(e) : etapaAl(e, hist, fin, zona).etapa();
+      String etapaAnterior =
+          fin == null
+              ? (ultimoCambio == null ? null : CoactivaMatrizEtapas.banco(ultimoCambio.getEtapaAnterior()))
+              : etapaAl(e, hist, finAnterior, zona).etapa();
+      LocalDate ultimaActuacion =
+          fin == null || e.getFechaUltimaActuacion() == null || !e.getFechaUltimaActuacion().isAfter(fin)
+              ? e.getFechaUltimaActuacion()
+              : null;
       Map<String, Object> ia = datosIa.getOrDefault(e.getId(), Map.of());
       // Lo que no tiene columna en BD sale del análisis de IA y se marca; si existiera en BD, ganaría BD.
       Set<Integer> columnasIa = new LinkedHashSet<>();
@@ -528,13 +835,13 @@ public class CoactivaMatrizService {
               delegado == null ? null : delegado.getNombre(),
               sae,
               e.getNroJuicio(),
-              etapa(e),
-              e.getFechaUltimaActuacion(),
+              etapa,
+              ultimaActuacion,
               e.getFechaCitacionOpi(),
               providenciaMedidas.get(e.getId()),
               e.isConvenioUsado(),
               e.getObservaciones(),
-              ultimoCambio == null ? null : CoactivaMatrizEtapas.banco(ultimoCambio.getEtapaAnterior()),
+              etapaAnterior,
               ultimoCambio == null ? null : ultimoCambio.getCreatedAt().atZone(zona).toLocalDate(),
               autoPago,
               fechaConvenio,
@@ -704,6 +1011,17 @@ public class CoactivaMatrizService {
 
   private static String rol(CoactivaParticipante p) {
     return CoactivaParticipante.DEUDOR.equals(p.getRol()) ? p.getRol() : p.getRol() + " " + p.getOrden();
+  }
+
+  /** Último cambio de etapa confirmado hasta el día {@code fin}. */
+  private CoactivaEtapaHistorial ultimoHasta(List<CoactivaEtapaHistorial> lista, LocalDate fin) {
+    CoactivaEtapaHistorial ultimo = null;
+    for (CoactivaEtapaHistorial h : lista) {
+      if (!h.getCreatedAt().atZone(zona).toLocalDate().isAfter(fin)) {
+        ultimo = h;
+      }
+    }
+    return ultimo;
   }
 
   private static CoactivaEtapaHistorial ultimo(List<CoactivaEtapaHistorial> lista) {

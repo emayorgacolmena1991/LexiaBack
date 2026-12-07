@@ -39,6 +39,8 @@ final class CoactivaMatrizExcel {
   /** Fila 4 de Excel: primera de datos y modelo de estilo. */
   static final int PRIMERA_FILA = 3;
   static final int COLUMNAS = 45;
+  /** Columnas del informe que pide el banco (A-AQ); AR y AS son de control de Lexia. */
+  static final int COLUMNAS_BANCO = 43;
 
   static final int COL_OPERACION = 0;
   static final int COL_ZONAL = 1;
@@ -111,9 +113,28 @@ final class CoactivaMatrizExcel {
 
   static byte[] generar(InputStream plantilla, List<Fila> filas, List<Interviniente> intervinientes)
       throws IOException {
+    return generar(plantilla, filas, intervinientes, false);
+  }
+
+  /**
+   * Informe oficial para el delegado: solo las 43 columnas del banco (sin AR/AS) y sin la hoja de
+   * intervinientes, porque el informe lleva solo al deudor principal.
+   */
+  static byte[] generarOficial(InputStream plantilla, List<Fila> filas) throws IOException {
+    return generar(plantilla, filas, List.of(), true);
+  }
+
+  private static byte[] generar(
+      InputStream plantilla, List<Fila> filas, List<Interviniente> intervinientes, boolean oficial)
+      throws IOException {
     try (XSSFWorkbook wb = new XSSFWorkbook(plantilla);
         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
       XSSFSheet hoja = requerir(wb, HOJA);
+      int ancho = oficial ? COLUMNAS_BANCO : COLUMNAS;
+      if (oficial) {
+        quitarControlLexia(hoja);
+        wb.removeSheetAt(wb.getSheetIndex(requerir(wb, HOJA_INTERVINIENTES)));
+      }
       Row modelo = hoja.getRow(PRIMERA_FILA);
       CellStyle[] estilos = new CellStyle[COLUMNAS];
       for (int c = 0; c < COLUMNAS; c++) {
@@ -132,7 +153,7 @@ final class CoactivaMatrizExcel {
         }
         Fila fila = filas.get(i);
         Object[] valores = valores(fila);
-        for (int c = 0; c < COLUMNAS; c++) {
+        for (int c = 0; c < ancho; c++) {
           Cell cell = row.getCell(c) != null ? row.getCell(c) : row.createCell(c);
           Object valor = valores[c];
           CellStyle estilo = valor instanceof LocalDate ? fecha : estilos[c];
@@ -146,8 +167,12 @@ final class CoactivaMatrizExcel {
         }
       }
       int ultima = PRIMERA_FILA + Math.max(filas.size(), 1) - 1;
-      hoja.setAutoFilter(new CellRangeAddress(PRIMERA_FILA - 1, ultima, 0, COLUMNAS - 1));
+      hoja.setAutoFilter(new CellRangeAddress(PRIMERA_FILA - 1, ultima, 0, ancho - 1));
       hoja.createFreezePane(1, PRIMERA_FILA);
+      if (oficial) {
+        wb.write(out);
+        return out.toByteArray();
+      }
 
       XSSFSheet personas = requerir(wb, HOJA_INTERVINIENTES);
       for (int i = 0; i < intervinientes.size(); i++) {
@@ -167,6 +192,27 @@ final class CoactivaMatrizExcel {
 
       wb.write(out);
       return out.toByteArray();
+    }
+  }
+
+  /** Borra AR y AS de la cabecera (bloque CONTROL LEXIA) y de la fila modelo. */
+  private static void quitarControlLexia(XSSFSheet hoja) {
+    for (int i = hoja.getNumMergedRegions() - 1; i >= 0; i--) {
+      if (hoja.getMergedRegion(i).getFirstColumn() >= COLUMNAS_BANCO) {
+        hoja.removeMergedRegion(i);
+      }
+    }
+    for (int r = 0; r <= PRIMERA_FILA; r++) {
+      Row row = hoja.getRow(r);
+      if (row == null) {
+        continue;
+      }
+      for (int c = COLUMNAS_BANCO; c < COLUMNAS; c++) {
+        Cell cell = row.getCell(c);
+        if (cell != null) {
+          row.removeCell(cell);
+        }
+      }
     }
   }
 
