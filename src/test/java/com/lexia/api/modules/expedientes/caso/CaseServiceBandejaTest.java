@@ -62,8 +62,10 @@ class CaseServiceBandejaTest {
   @Test
   void bandejaLeeExpedienteRealSinNombresDemo() {
     UUID tenant = UUID.randomUUID();
-    UUID userId = UUID.randomUUID();
-    UUID membershipId = UUID.randomUUID();
+    AppUser ana = AppUser.create("ana.ruiz@lexia.test", "Ana Ruiz");
+    UUID userId = ana.getId();
+    Membership membership = Membership.invited(userId, tenant);
+    UUID membershipId = membership.getId();
     AuthContext.set(new AuthPrincipal(userId, UUID.randomUUID(), tenant, membershipId));
 
     LegalCase legalCase =
@@ -81,15 +83,14 @@ class CaseServiceBandejaTest {
 
     when(legalCases.findAll(any(Specification.class), any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(legalCase)));
-    when(caseParties.findFirstByCaseIdAndTenantIdAndKindAndDeletedAtIsNull(
-            legalCase.getId(), tenant, "CLIENT"))
+    when(caseParties.findByCaseIdInAndTenantIdAndKindAndDeletedAtIsNullOrderByCreatedAtAsc(
+            any(), any(), any()))
         .thenReturn(
-            Optional.of(
+            List.of(
                 CaseParty.create(
                     tenant, legalCase.getId(), "CLIENT", "Ana Ruiz", "Comprador", "0102030405")));
-    Membership membership = Membership.invited(userId, tenant);
-    when(memberships.findById(membershipId)).thenReturn(Optional.of(membership));
-    when(users.findById(userId)).thenReturn(Optional.of(AppUser.create("ana.ruiz@lexia.test", "Ana Ruiz")));
+    when(memberships.findAllById(any())).thenReturn(List.of(membership));
+    when(users.findAllById(any())).thenReturn(List.of(ana));
     when(caseGates.findCaseIdsWithPendingGates(any(UUID.class), any()))
         .thenReturn(List.of(legalCase.getId()));
 
@@ -183,8 +184,10 @@ class CaseServiceBandejaTest {
   @Test
   void exportarLlenaProductoUltimoEstatusFechaYResponsable() throws Exception {
     UUID tenant = UUID.randomUUID();
-    UUID userId = UUID.randomUUID();
-    UUID membershipId = UUID.randomUUID();
+    AppUser persona = AppUser.create("persona@lexia.test", "Persona Sintética");
+    UUID userId = persona.getId();
+    Membership membresia = Membership.invited(userId, tenant);
+    UUID membershipId = membresia.getId();
     AuthContext.set(new AuthPrincipal(userId, UUID.randomUUID(), tenant, membershipId));
     LegalCase a =
         LegalCase.create(tenant, "LEX-A", "EJD", "Escrituración", "A", "ALTA", membershipId, userId, null);
@@ -197,8 +200,8 @@ class CaseServiceBandejaTest {
     when(estatusRepo.findRecientes(any(UUID.class), any())).thenReturn(List.of(ultimo));
     when(etapasRepo.findByTenantId(tenant))
         .thenReturn(List.of(EstatusEtapa.of(tenant, "ENTREGA_NOTARIA", "Entrega a notaría", null, 5, "")));
-    when(memberships.findById(membershipId)).thenReturn(Optional.of(Membership.invited(userId, tenant)));
-    when(users.findById(userId)).thenReturn(Optional.of(AppUser.create("persona@lexia.test", "Persona Sintética")));
+    when(memberships.findAllById(any())).thenReturn(List.of(membresia));
+    when(users.findAllById(any())).thenReturn(List.of(persona));
 
     byte[] xlsx = servicio().exportarBandeja(List.of(a.getId()));
 

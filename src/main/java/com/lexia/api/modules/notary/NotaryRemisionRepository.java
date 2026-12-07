@@ -19,6 +19,10 @@ public interface NotaryRemisionRepository extends JpaRepository<NotaryRemision, 
   Optional<NotaryRemision> findFirstByFirmTenantIdAndFirmLegalCaseIdOrderByEmitidoEnDesc(
       UUID firmTenantId, UUID firmLegalCaseId);
 
+  /** Tabla de control sin RLS: el tenant va explícito en el filtro. */
+  List<NotaryRemision> findByFirmTenantIdAndFirmLegalCaseIdIn(
+      UUID firmTenantId, Collection<UUID> firmLegalCaseIds);
+
   List<NotaryRemision> findByNotaryTenantIdAndEstadoOrderByEmitidoEnDesc(
       UUID notaryTenantId, String estado);
 }

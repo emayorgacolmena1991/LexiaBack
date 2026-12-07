@@ -95,7 +95,8 @@ class ExpedienteEstadoObservacionesTest {
             mock(ProcessStageDefRepository.class),
             new ObservacionesPorDocumento(documents, versions, studies, observaciones, mock(CargaDocumentoService.class)),
             mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
-            promocionQueResuelve());
+            promocionQueResuelve(),
+            mock(com.lexia.api.modules.notary.NotaryTenantProfileRepository.class));
 
     EstadoEscrituracion estado = service.estadoFlujo(CASO);
 
@@ -141,7 +142,8 @@ class ExpedienteEstadoObservacionesTest {
                 mock(LegalDocumentRepository.class), mock(DocumentVersionRepository.class), studies, observaciones,
                 mock(CargaDocumentoService.class)),
             mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
-            promocionQueResuelve());
+            promocionQueResuelve(),
+            mock(com.lexia.api.modules.notary.NotaryTenantProfileRepository.class));
 
     EstadoEscrituracion estado = service.estadoFlujo(CASO);
 

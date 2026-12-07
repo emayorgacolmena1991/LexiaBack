@@ -188,16 +188,37 @@ public class CaseService {
     if (!ultimos.isEmpty()) {
       etapasEstatus.findByTenantId(tenantId).forEach(e -> nombresEtapa.put(e.getCodigo(), e.getNombre()));
     }
-    return rows.stream()
+    if (rows.isEmpty()) {
+      return List.of();
+    }
+    List<LegalCase> lista = rows;
+    Map<UUID, CaseParty> clientes = clientesDe(tenantId, lista);
+    Map<UUID, Responsible> responsables = responsablesDe(lista);
+    Map<UUID, ExpedienteEstadoService.ResumenEscrituracion> resumenes =
+        expedienteEstado.resumenesEscrituracion(lista, tenantId);
+    return lista.stream()
         .map(
             row ->
                 toBandeja(
                     row,
-                    tenantId,
                     pendingGates.contains(row.getId()),
                     ultimos.get(row.getId()),
-                    nombresEtapa))
+                    nombresEtapa,
+                    clientes.get(row.getId()),
+                    responsables.getOrDefault(row.getResponsibleMembershipId(), SIN_RESPONSABLE),
+                    resumenes.get(row.getId())))
         .toList();
+  }
+
+  /** Cliente principal por expediente, en una consulta (primero por fecha de alta). */
+  private Map<UUID, CaseParty> clientesDe(UUID tenantId, List<LegalCase> rows) {
+    Map<UUID, CaseParty> out = new HashMap<>();
+    for (CaseParty party :
+        caseParties.findByCaseIdInAndTenantIdAndKindAndDeletedAtIsNullOrderByCreatedAtAsc(
+            rows.stream().map(LegalCase::getId).toList(), tenantId, "CLIENT")) {
+      out.putIfAbsent(party.getCaseId(), party);
+    }
+    return out;
   }
 
   @Transactional(readOnly = true)
@@ -292,10 +313,11 @@ public class CaseService {
     if (!etapaFilter.isEmpty()) {
       List<LegalCase> candidates =
           legalCases.findAll(spec, Sort.by(Sort.Direction.DESC, "updatedAt"));
-      List<CaseSummaryItem> filtered =
+      Map<UUID, ExpedienteEstadoService.EtapaOperativa> etapas =
+          expedienteEstado.etapasOperativasDeCasos(candidates, tenantId);
+      List<LegalCase> filtered =
           candidates.stream()
-              .filter(row -> matchesOperativaEtapaFilter(row, tenantId, etapaFilter))
-              .map(this::toSummary)
+              .filter(row -> matchesOperativaEtapaFilter(etapas.get(row.getId()), etapaFilter))
               .toList();
       int total = filtered.size();
       int from = safePage * safeSize;
@@ -303,7 +325,7 @@ public class CaseService {
         return CaseSummaryPage.empty(safePage, safeSize);
       }
       int to = Math.min(from + safeSize, total);
-      List<CaseSummaryItem> slice = filtered.subList(from, to);
+      List<CaseSummaryItem> slice = toSummaries(filtered.subList(from, to), etapas);
       int totalPages = safeSize <= 0 ? 0 : (int) Math.ceil((double) total / safeSize);
       return new CaseSummaryPage(slice, total, totalPages, safePage, safeSize);
     }
@@ -311,7 +333,10 @@ public class CaseService {
     Page<LegalCase> result =
         legalCases.findAll(
             spec, PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "updatedAt")));
-    List<CaseSummaryItem> content = result.getContent().stream().map(this::toSummary).toList();
+    List<CaseSummaryItem> content =
+        toSummaries(
+            result.getContent(),
+            expedienteEstado.etapasOperativasDeCasos(result.getContent(), tenantId));
     return new CaseSummaryPage(
         content,
         result.getTotalElements(),
@@ -320,13 +345,12 @@ public class CaseService {
         result.getSize());
   }
 
-  private boolean matchesOperativaEtapaFilter(
-      LegalCase legalCase, UUID tenantId, String etapaFilter) {
+  private static boolean matchesOperativaEtapaFilter(
+      ExpedienteEstadoService.EtapaOperativa operativa, String etapaFilter) {
     String filter = etapaFilter.toLowerCase(Locale.ROOT);
     if ("notaria".equals(filter)) {
       filter = "notary";
     }
-    var operativa = expedienteEstado.etapaOperativa(legalCase, tenantId);
     String code = operativa.code() == null ? "" : operativa.code().toLowerCase(Locale.ROOT);
     return code.equals(filter);
   }
@@ -370,7 +394,7 @@ public class CaseService {
             ? legalCases.findByTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(tenantId)
             : legalCases.findByTenantIdAndResponsibleMembershipIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
                 tenantId, principal.membershipId());
-    return rows.stream().map(this::toSummary).toList();
+    return toSummaries(rows, expedienteEstado.etapasOperativasDeCasos(rows, tenantId));
   }
 
   @Transactional(readOnly = true)
@@ -527,21 +551,17 @@ public class CaseService {
 
   private EscrituracionBandejaItem toBandeja(
       LegalCase legalCase,
-      UUID tenantId,
       boolean tieneGatesPendientes,
       EstatusProceso ultimo,
-      Map<String, String> nombresEtapa) {
-    CaseParty client =
-        caseParties
-            .findFirstByCaseIdAndTenantIdAndKindAndDeletedAtIsNull(
-                legalCase.getId(), tenantId, "CLIENT")
-            .orElse(null);
+      Map<String, String> nombresEtapa,
+      CaseParty client,
+      Responsible responsible,
+      ExpedienteEstadoService.ResumenEscrituracion resumen) {
     String cliente = client != null ? client.getDisplayName() : legalCase.getSubject();
     String operacion = legalCase.getOperationTypeCode();
     String clienteOperacion =
         operacion == null || operacion.isBlank() ? cliente : cliente + " · " + operacion.trim();
-    String etapa = expedienteEstado.etiquetaEtapaOperativa(legalCase, tenantId);
-    Responsible responsible = resolveResponsible(legalCase.getResponsibleMembershipId());
+    String etapa = resumen == null ? null : resumen.etapa().label();
     return new EscrituracionBandejaItem(
         legalCase.getId(),
         legalCase.getCode(),
@@ -560,7 +580,11 @@ public class CaseService {
         ultimo == null ? "" : GRID_DATE.format(ultimo.getCreatedAt()),
         ultimo == null ? "" : ultimo.getEtapa(),
         ultimo == null ? "" : nombresEtapa.getOrDefault(ultimo.getEtapa(), ultimo.getEtapa()),
-        ultimo == null ? null : ultimo.getCreatedAt());
+        ultimo == null ? null : ultimo.getCreatedAt(),
+        resumen == null ? "recepcion" : resumen.flujo(),
+        resumen == null ? null : resumen.remisionId(),
+        resumen == null ? "" : resumen.notariaNombre(),
+        resumen == null ? List.of() : resumen.minutas());
   }
 
   private Map<UUID, EstatusProceso> ultimosEstatus(UUID tenantId, List<LegalCase> rows) {
@@ -598,9 +622,60 @@ public class CaseService {
     };
   }
 
-  private CaseSummaryItem toSummary(LegalCase legalCase) {
-    Responsible responsible = resolveResponsible(legalCase.getResponsibleMembershipId());
-    var etapaOperativa = expedienteEstado.etapaOperativa(legalCase, legalCase.getTenantId());
+  /** Filas de la bandeja con responsables resueltos en lote (dos consultas, no una por fila). */
+  private List<CaseSummaryItem> toSummaries(
+      Collection<LegalCase> casos, Map<UUID, ExpedienteEstadoService.EtapaOperativa> etapas) {
+    Map<UUID, Responsible> responsables = responsablesDe(casos);
+    return casos.stream()
+        .map(
+            legalCase ->
+                toSummary(
+                    legalCase,
+                    etapas.get(legalCase.getId()),
+                    responsables.getOrDefault(
+                        legalCase.getResponsibleMembershipId(), SIN_RESPONSABLE)))
+        .toList();
+  }
+
+  /** Misma regla que {@link #resolveResponsible} para varios membership a la vez. */
+  private Map<UUID, Responsible> responsablesDe(Collection<LegalCase> casos) {
+    Map<UUID, Responsible> out = new HashMap<>();
+    List<UUID> membresias =
+        casos.stream()
+            .map(LegalCase::getResponsibleMembershipId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+    if (membresias.isEmpty()) {
+      return out;
+    }
+    Map<UUID, UUID> usuarioPorMembresia = new HashMap<>();
+    for (Membership membership : memberships.findAllById(membresias)) {
+      usuarioPorMembresia.put(membership.getId(), membership.getUserId());
+    }
+    List<UUID> usuarios =
+        usuarioPorMembresia.values().stream().filter(Objects::nonNull).distinct().toList();
+    Map<UUID, AppUser> porId = new HashMap<>();
+    if (!usuarios.isEmpty()) {
+      for (AppUser user : users.findAllById(usuarios)) {
+        porId.put(user.getId(), user);
+      }
+    }
+    for (UUID membresia : membresias) {
+      AppUser user = porId.get(usuarioPorMembresia.get(membresia));
+      out.put(
+          membresia,
+          user == null
+              ? SIN_RESPONSABLE
+              : new Responsible(user.getDisplayName(), initials(user.getDisplayName())));
+    }
+    return out;
+  }
+
+  private CaseSummaryItem toSummary(
+      LegalCase legalCase,
+      ExpedienteEstadoService.EtapaOperativa etapaOperativa,
+      Responsible responsible) {
     Instant completedAt = legalCase.getCompletedAt();
     String outcome = legalCase.getCompletionOutcome();
     Instant end = completedAt != null ? completedAt : Instant.now();
@@ -821,4 +896,6 @@ public class CaseService {
   }
 
   private record Responsible(String name, String initials) {}
+
+  private static final Responsible SIN_RESPONSABLE = new Responsible("—", "—");
 }

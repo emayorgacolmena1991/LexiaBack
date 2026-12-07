@@ -76,7 +76,14 @@ public final class ExpedienteDtos {
       String ultimoEstatusEn,
       String ultimoEstatusEtapaCodigo,
       String ultimoEstatusEtapa,
-      java.time.Instant ultimoEstatusFecha) {}
+      java.time.Instant ultimoEstatusFecha,
+      String flujo,
+      UUID remisionId,
+      String notariaNombre,
+      List<MinutaBandejaItem> minutas) {}
+
+  /** Minuta ya generada (descargable), para la pestaña Minutas de la bandeja. */
+  public record MinutaBandejaItem(UUID id, String templateKind) {}
 
   public record EscrituracionBandejaPage(
       List<EscrituracionBandejaItem> content,
