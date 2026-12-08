@@ -108,7 +108,8 @@ class ExpedienteEstadoServiceTest {
             stageDefs,
             mock(ObservacionesPorDocumento.class),
             mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
-            promocionQueResuelve());
+            promocionQueResuelve(),
+            mock(com.lexia.api.modules.notary.NotaryTenantProfileRepository.class));
 
     EstadoMinutaBorrador estado = service.hidratar(caseId);
 
@@ -159,7 +160,8 @@ class ExpedienteEstadoServiceTest {
             stageDefs,
             mock(ObservacionesPorDocumento.class),
             mock(com.lexia.api.modules.notary.NotaryRemisionRepository.class),
-            promocionQueResuelve());
+            promocionQueResuelve(),
+            mock(com.lexia.api.modules.notary.NotaryTenantProfileRepository.class));
 
     EstadoMinutaBorrador estado = service.hidratar(caseId);
 

@@ -278,6 +278,7 @@ public class EscrituracionAbogadoController {
         .header(
             "X-Variables-Pendientes",
             String.valueOf(preview.variables().variablesPendientes().size()))
+        .header("X-Conversor", preview.conversor().name())
         .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"minuta-preview.pdf\"")
         .contentType(MediaType.APPLICATION_PDF)
         .body(preview.pdf());

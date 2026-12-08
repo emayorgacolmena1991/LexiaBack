@@ -59,6 +59,10 @@ public class TitleStudy {
     return writingFileId;
   }
 
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
+
   public String getStatus() {
     return status;
   }

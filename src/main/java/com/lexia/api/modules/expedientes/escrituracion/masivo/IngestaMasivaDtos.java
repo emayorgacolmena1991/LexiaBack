@@ -65,7 +65,8 @@ public final class IngestaMasivaDtos {
       long iaInicioMs,
       long procesoDuracionMs,
       String iaErrorCodigo,
-      String iaMensajeUsuario) {}
+      String iaMensajeUsuario,
+      List<String> faltantesRequisitos) {}
 
   public record ResumenLote(
       UUID batchId,

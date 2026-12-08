@@ -1,5 +1,6 @@
 package com.lexia.api.modules.expedientes.caso;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +20,8 @@ public interface LegalCaseRepository
   long countByTenantIdAndDeletedAtIsNull(UUID tenantId);
 
   Optional<LegalCase> findByIdAndTenantIdAndDeletedAtIsNull(UUID id, UUID tenantId);
+
+  List<LegalCase> findByIdInAndTenantIdAndDeletedAtIsNull(Collection<UUID> ids, UUID tenantId);
 
   Optional<LegalCase> findByTenantIdAndCodeIgnoreCaseAndDeletedAtIsNull(UUID tenantId, String code);
 
