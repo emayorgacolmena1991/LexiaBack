@@ -85,6 +85,7 @@ public class CoactivaActuacionController {
         .header(
             "X-Variables-Pendientes",
             String.valueOf(preview.variables().variablesPendientes().size()))
+        .header("X-Conversor", preview.conversor().name())
         .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
         .contentType(MediaType.APPLICATION_PDF)
         .body(preview.pdf());

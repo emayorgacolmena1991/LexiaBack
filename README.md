@@ -79,6 +79,36 @@ Usuario demo: `laura.gomez@lexia.demo` (rol `ABOGADO_SENIOR`). Contraseña: la q
 
 Para ver un expediente coactivo: con este API en `8081` y el frontend en `4200`, inicia sesión en `/login` y abre `/coactivas`. El detalle está en `/coactivas/expedientes/{id}`. El frontend no omite el guard de sesión.
 
+## Vista previa de documentos (LibreOffice)
+
+Las vistas previas PDF de minutas, escrituras, bufete y actuaciones coactivas usan LibreOffice si
+`LEXIA_SOFFICE_PATH` apunta a su ejecutable. Sin esa variable, o si la conversión falla, se usa
+xdocreport: el PDF sale con menos fidelidad y la respuesta lleva `X-Conversor: RESPALDO`, que el
+frontend muestra como aviso. El .docx descargable no cambia.
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `LEXIA_SOFFICE_PATH` | vacío | Ejecutable de LibreOffice (`soffice.exe` o `soffice`) |
+| `LEXIA_SOFFICE_TIMEOUT` | `90` | Segundos por conversión; al vencer se mata el proceso |
+| `LEXIA_SOFFICE_MAX_CONCURRENT` | `2` | Conversiones simultáneas por instancia |
+
+**Windows:**
+
+```powershell
+winget install --id TheDocumentFoundation.LibreOffice -e
+[Environment]::SetEnvironmentVariable('LEXIA_SOFFICE_PATH', 'C:\Program Files\LibreOffice\program\soffice.exe', 'User')
+```
+
+**Linux (Debian/Ubuntu):**
+
+```bash
+sudo apt install libreoffice-writer fonts-crosextra-carlito fonts-crosextra-caladea
+export LEXIA_SOFFICE_PATH=/usr/bin/soffice
+```
+
+Las fuentes Carlito y Caladea son métricamente iguales a Calibri y Cambria: sin ellas el
+formato cambia. Reinicia el backend después de definir la variable.
+
 ## Pruebas
 
 ```bash

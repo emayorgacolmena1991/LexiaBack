@@ -25,7 +25,7 @@ public class WebConfig implements WebMvcConfigurer {
   }
 
   private static final List<String> EXPOSED =
-      List.of("X-Archivo-Faltante", "X-Archivo-Id-Real", "Content-Disposition", "X-Pdf-Omitidos", "X-Matriz-Totales");
+      List.of("X-Archivo-Faltante", "X-Archivo-Id-Real", "Content-Disposition", "X-Pdf-Omitidos", "X-Matriz-Totales", "X-Conversor");
 
   @Override
   public void addCorsMappings(CorsRegistry registry) {

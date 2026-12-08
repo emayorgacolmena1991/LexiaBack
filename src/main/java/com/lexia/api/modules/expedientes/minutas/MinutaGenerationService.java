@@ -228,18 +228,20 @@ public class MinutaGenerationService {
     guardarRender(draft, descriptor, docx, base, data, overrides);
 
     VariablesConsolidadas consolidadas = variablesService.consolidar(descriptor, data);
-    byte[] pdfBytes = pdf.toPdf(docx);
+    DocxPdfConverter.Resultado vista = pdf.convertir(docx);
     LOG.info(
-        "Preview minuta case={} draft={} kind={} overrides={} pendientes={} pdfBytes={}",
+        "Preview minuta case={} draft={} kind={} overrides={} pendientes={} pdfBytes={} conversor={}",
         caseId,
         draft.getId(),
         kind,
         overrides.size(),
         consolidadas.variablesPendientes().size(),
-        pdfBytes.length);
+        vista.pdf().length,
+        vista.conversor());
     return new PreviewMinuta(
         draft.getId(),
-        pdfBytes,
+        vista.pdf(),
+        vista.conversor(),
         respuestaVariables(
             draft,
             descriptor,
@@ -249,7 +251,11 @@ public class MinutaGenerationService {
             avisosPlantilla(base)));
   }
 
-  public record PreviewMinuta(UUID minutaId, byte[] pdf, VariablesMinutaResponse variables) {}
+  public record PreviewMinuta(
+      UUID minutaId,
+      byte[] pdf,
+      DocxPdfConverter.Conversor conversor,
+      VariablesMinutaResponse variables) {}
 
   /**
    * Variables finales del expediente (mismas capas que {@link #variables}) tomando la minuta

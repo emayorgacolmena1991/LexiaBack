@@ -62,10 +62,12 @@ public class NotaryController {
       produces = MediaType.APPLICATION_PDF_VALUE)
   public ResponseEntity<byte[]> previewEscrituraConValores(
       @PathVariable UUID id, @RequestBody(required = false) NotaryDtos.GenerarEscrituraBody body) {
+    DocxPdfConverter.Resultado vista = escrituras.previewConValores(id, body);
     return ResponseEntity.ok()
+        .header("X-Conversor", vista.conversor().name())
         .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"escritura-preview.pdf\"")
         .contentType(MediaType.APPLICATION_PDF)
-        .body(escrituras.previewConValores(id, body));
+        .body(vista.pdf());
   }
 
   @GetMapping("/remisiones/{id}/escrituras")
@@ -85,10 +87,12 @@ public class NotaryController {
       produces = MediaType.APPLICATION_PDF_VALUE)
   public ResponseEntity<byte[]> previewEscritura(
       @PathVariable UUID id, @PathVariable UUID escrituraId) {
+    DocxPdfConverter.Resultado vista = escrituras.previewPdf(id, escrituraId);
     return ResponseEntity.ok()
+        .header("X-Conversor", vista.conversor().name())
         .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"escritura-preview.pdf\"")
         .contentType(MediaType.APPLICATION_PDF)
-        .body(escrituras.previewPdf(id, escrituraId));
+        .body(vista.pdf());
   }
 
   @PutMapping(value = "/perfil/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -234,14 +238,15 @@ public class NotaryController {
 
   private ResponseEntity<byte[]> pdfPreview(
       NotaryDtos.RemisionDocumentContent content, String fileName) {
-    byte[] bytes = pdf.toPdf(content.bytes());
+    DocxPdfConverter.Resultado vista = pdf.convertir(content.bytes());
     ContentDisposition disposition =
         ContentDisposition.inline().filename(fileName, StandardCharsets.UTF_8).build();
     return ResponseEntity.ok()
         .contentType(MediaType.APPLICATION_PDF)
+        .header("X-Conversor", vista.conversor().name())
         .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
-        .body(bytes);
+        .body(vista.pdf());
   }
 
   /**

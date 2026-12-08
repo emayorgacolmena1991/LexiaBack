@@ -69,8 +69,12 @@ lexia:
   minutas:
     storage-dir: ${LEXIA_MINUTAS_DIR:./data/minutas}
     # Opcional: ejecutable de LibreOffice (soffice) para la vista previa PDF con máxima fidelidad.
-    # Vacío → conversión Java pura (xdocreport).
+    # Vacío o fallo → conversión Java pura (xdocreport); la respuesta lleva X-Conversor: RESPALDO.
     soffice-path: ${LEXIA_SOFFICE_PATH:}
+    # Segundos por conversión; al vencer se mata el proceso y se usa el respaldo.
+    soffice-timeout: ${LEXIA_SOFFICE_TIMEOUT:90}
+    # Conversiones de LibreOffice simultáneas por instancia; el resto espera turno.
+    soffice-max-concurrent: ${LEXIA_SOFFICE_MAX_CONCURRENT:2}
   coactivas:
     storage-dir: ${LEXIA_COACTIVAS_DIR:./data/coactivas}
     ia:
