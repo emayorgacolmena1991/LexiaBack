@@ -971,6 +971,10 @@ public class CoactivaExpedienteAnalisisWorker {
         if (fojaVacia(prev.get("foja_fin"))) {
           copiar(prev, (ObjectNode) item, "foja_fin");
         }
+        JsonNode numeroPrev = prev.get("numero_oficio");
+        if (numeroPrev == null || numeroPrev.isNull() || numeroPrev.asText("").isBlank()) {
+          copiar(prev, (ObjectNode) item, "numero_oficio");
+        }
       }
       prev.put("presente", prev.path("presente").asBoolean(false) || item.path("presente").asBoolean(false));
     }

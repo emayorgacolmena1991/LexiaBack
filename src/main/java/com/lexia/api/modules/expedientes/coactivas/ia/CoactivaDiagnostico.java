@@ -19,5 +19,10 @@ public record CoactivaDiagnostico(
     String siguienteAccion,
     String json) {
 
-  public record Documento(String tipo, Integer fojaInicio, Integer fojaFin, boolean presente) {}
+  /** {@code numero}: número del oficio tal como lo escribió el OCR (solo tipos OFICIO_*); null si no consta. */
+  public record Documento(String tipo, Integer fojaInicio, Integer fojaFin, boolean presente, String numero) {
+    public Documento(String tipo, Integer fojaInicio, Integer fojaFin, boolean presente) {
+      this(tipo, fojaInicio, fojaFin, presente, null);
+    }
+  }
 }

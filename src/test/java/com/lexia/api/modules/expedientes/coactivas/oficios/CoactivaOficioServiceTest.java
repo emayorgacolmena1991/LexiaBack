@@ -15,6 +15,7 @@ import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaOficinaRepository;
+import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteRepository;
 import com.lexia.api.modules.identity.AuthorizationService;
@@ -48,7 +49,8 @@ class CoactivaOficioServiceTest {
     service =
         new CoactivaOficioService(
             mock(AuthorizationService.class), oficios, vinculos, mock(CoactivaOficioEmbargoRepository.class), expedientes,
-            mock(CoactivaOficinaRepository.class), parametros, "America/Guayaquil");
+            mock(CoactivaOficinaRepository.class), parametros, mock(CoactivaParticipanteRepository.class),
+            mock(CoactivaOficioSugerencias.class), "America/Guayaquil");
     AuthContext.set(new AuthPrincipal(usuario, null, tenant, null));
   }
 

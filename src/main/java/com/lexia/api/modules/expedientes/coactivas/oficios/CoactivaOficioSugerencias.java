@@ -1,6 +1,7 @@
 package com.lexia.api.modules.expedientes.coactivas.oficios;
 
 import com.lexia.api.modules.expedientes.coactivas.CoactivaFechaTexto;
+import com.lexia.api.modules.expedientes.coactivas.CoactivaTexto;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaMedida;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaMedidaRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
@@ -101,6 +102,29 @@ public class CoactivaOficioSugerencias {
       resultado.put(p, lista);
     }
     return resultado;
+  }
+
+  /**
+   * Cédula del deudor principal que la IA leyó en el análisis vigente ({@code cedula_deudor_principal_1}),
+   * por expediente. Solo lectura: no toca el participante del expediente.
+   */
+  public Map<UUID, String> cedulasIa(UUID tenantId, Collection<UUID> ids) {
+    Map<UUID, String> mapa = new HashMap<>();
+    List<UUID> lista = new ArrayList<>(ids);
+    for (int i = 0; i < lista.size(); i += LOTE) {
+      for (CoactivaAnalisis a : analisis.vigentesDe(tenantId, lista.subList(i, Math.min(i + LOTE, lista.size())))) {
+        CoactivaDiagnostico d = parser.parse(a.getResultado()).diagnostico();
+        if (d == null || d.datosExtraidos() == null) {
+          continue;
+        }
+        Object valor = d.datosExtraidos().get("cedula_deudor_principal_1");
+        String cedula = valor == null ? null : CoactivaTexto.normalizarIdentificacion(valor.toString());
+        if (cedula != null) {
+          mapa.putIfAbsent(a.getExpedienteId(), cedula);
+        }
+      }
+    }
+    return mapa;
   }
 
   /** {@code fecha_providencia} del análisis vigente, solo de las fechas pedidas. */

@@ -57,7 +57,7 @@ public final class CoactivaDiagnosticoParser {
       evidencia es un solo documento: documento_origen, foja_pagina, fecha_documento y extracto_texto.
       extracto_texto es una cita literal de hasta 180 caracteres. Si no hay foja o fecha, usa null.
       Sin cita literal en el OCR: codigo INDETERMINADA y evidencia null. No inventes extractos.
-      documentos_identificados: como máximo 8, solo los presentes.
+      documentos_identificados: como máximo 8, solo los presentes. En un oficio (tipo OFICIO_*) numero_oficio es el número exacto que aparece en el documento, con su formato (p. ej. 0001-2026-MXBM-SEPS-BANECUADOR B.P.); null si no consta. No inventes números.
       alertas_inconsistencias: como máximo 4 frases cortas. acciones_sugeridas: como máximo 2.
       datos_extraidos: incluye estas claves. Valor literal del OCR si consta; null si no consta. No omitas claves ni inventes valores.
       siguiente_accion_sugerida: una frase.
@@ -74,7 +74,7 @@ public final class CoactivaDiagnosticoParser {
            "extracto_texto": "cita literal corta"
          }
        },
-       "documentos_identificados": [{"tipo": "PROVIDENCIA", "foja_inicio": 3, "foja_fin": 3, "presente": true}],
+       "documentos_identificados": [{"tipo": "PROVIDENCIA", "foja_inicio": 3, "foja_fin": 3, "presente": true, "numero_oficio": null}],
        "alertas_inconsistencias": [],
        "datos_extraidos": {
          "numero_juicio_coactivo": null, "numero_operacion": null,
@@ -340,7 +340,12 @@ public final class CoactivaDiagnosticoParser {
       if (!StringUtils.hasText(tipo)) {
         continue;
       }
-      items.add(new Documento(tipo.trim(), foja(item, "foja_inicio", "fojaInicio"), foja(item, "foja_fin", "fojaFin"), presente(item)));
+      items.add(new Documento(
+          tipo.trim(),
+          foja(item, "foja_inicio", "fojaInicio"),
+          foja(item, "foja_fin", "fojaFin"),
+          presente(item),
+          texto(item, "numero_oficio", "numero")));
     }
     return items;
   }

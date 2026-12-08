@@ -2,15 +2,21 @@ package com.lexia.api.modules.expedientes.coactivas.oficios;
 
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.CrearOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.DesdeMedidas;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.RegistrarOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.EditarOficio;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.NuevoOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.OficioItem;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.Siguiente;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.VincularJuicios;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,10 +37,15 @@ public class CoactivaOficioController {
 
   private final CoactivaOficioService service;
   private final CoactivaOficioImportService importacion;
+  private final CoactivaOficioExportService exportacion;
+  private static final MediaType XLSX =
+      MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
-  public CoactivaOficioController(CoactivaOficioService service, CoactivaOficioImportService importacion) {
+  public CoactivaOficioController(
+      CoactivaOficioService service, CoactivaOficioImportService importacion, CoactivaOficioExportService exportacion) {
     this.service = service;
     this.importacion = importacion;
+    this.exportacion = exportacion;
   }
 
   @GetMapping("/oficios")
@@ -57,12 +68,44 @@ public class CoactivaOficioController {
   }
 
   /** Oficios que se pueden agrupar con uno de medidas: mismo tipo, fecha de providencia y oficina, sin envío. */
+  @GetMapping("/expedientes/{expedienteId}/cedula-deudor")
+  public CoactivaOficioDtos.CedulaDeudor cedulaDeudor(@PathVariable UUID expedienteId) {
+    return service.cedulaDeudor(expedienteId);
+  }
+
+  @GetMapping("/oficios/juicios-por-providencia")
+  public List<UUID> juiciosPorProvidencia(@RequestParam String oficina, @RequestParam LocalDate fecha) {
+    return service.juiciosPorProvidencia(oficina, fecha);
+  }
+
   @GetMapping("/oficios/agrupables")
   public List<OficioItem> agrupables(
       @RequestParam String tipo,
       @RequestParam(required = false) LocalDate fechaProvidencia,
       @RequestParam(required = false) String oficinaCodigo) {
     return service.agrupables(tipo, fechaProvidencia, oficinaCodigo);
+  }
+
+  /** Registro a mano: número reservado (por defecto) o número especial. */
+  @PostMapping("/oficios/nuevo")
+  public OficioItem registrarOficio(@RequestBody RegistrarOficio body) {
+    return service.registrarManual(body);
+  }
+
+  /** Excel con el formato de la matriz NUMERO DE OFICIOS, por año y oficina. */
+  @GetMapping("/oficios/exportar")
+  public ResponseEntity<byte[]> exportar(
+      @RequestParam(required = false) Integer anio, @RequestParam(required = false) String oficina) {
+    int y = anio != null ? anio : java.time.LocalDate.now(ZoneId.of("America/Guayaquil")).getYear();
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("oficios-" + y + ".xlsx").build().toString())
+        .contentType(XLSX)
+        .body(exportacion.exportar(y, oficina));
+  }
+
+  @PostMapping("/oficios/completo")
+  public OficioItem crearCompleto(@RequestBody NuevoOficio body) {
+    return service.crearCompleto(body);
   }
 
   @PostMapping("/oficios/desde-medidas")

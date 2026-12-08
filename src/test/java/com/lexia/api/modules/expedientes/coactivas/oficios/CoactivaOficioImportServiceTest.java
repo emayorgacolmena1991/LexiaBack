@@ -65,11 +65,11 @@ class CoactivaOficioImportServiceTest {
     CoactivaExpedienteRepository expedientes = mock(CoactivaExpedienteRepository.class);
     CoactivaExpediente e = mock(CoactivaExpediente.class);
     when(e.getId()).thenReturn(expJuicio);
-    when(e.getNroJuicio()).thenReturn("068-2023-00107");
+    when(e.getNroJuicio()).thenReturn("099-2099-00002");
     when(expedientes.findByTenantIdAndNroJuicioInAndDeletedAtIsNull(eq(tenant), anyCollection())).thenReturn(List.of(e));
     CoactivaParticipanteRepository participantes = mock(CoactivaParticipanteRepository.class);
     CoactivaParticipante p = mock(CoactivaParticipante.class);
-    when(p.getIdentificacion()).thenReturn("0912345678");
+    when(p.getIdentificacion()).thenReturn("0999999999");
     when(p.getExpedienteId()).thenReturn(expCedula);
     when(participantes.findByTenantIdAndIdentificacionInAndDeletedAtIsNull(eq(tenant), anyCollection())).thenReturn(List.of(p));
     when(sugerencias.buscar(eq(tenant), anyCollection()))
@@ -101,9 +101,9 @@ class CoactivaOficioImportServiceTest {
             fila("SB 2026", 4, "0002-2026-MXBM-SB-BANECUADOR B.P.", null, LocalDate.of(2026, 1, 13), "GUAYAQUIL 2", null),
             fila("SB 2026", 5, "0003-2026-MXBM-SB-BANECUADOR B.P.", null, null, "CHONE-EL CARMEN", null),
             fila("SB 2026", 6, "0004-2026-MXBM-SB-BANECUADOR B.P.", null, null, "LA CONCORDIA", null),
-            fila("LEVANTAMIENTO SEPS Y SB", 3, "0001-2026-MXBM-LEV-BANECUADOR B.P.", "068-2023-00107", null, "PORTOVIEJO", null),
-            fila("LEVANTAMIENTO SEPS Y SB", 4, "0002-2026-MXBM-LEV-BANECUADOR B.P.", null, null, "EL CARMEN", "0912345678"),
-            fila("LEVANTAMIENTO SEPS Y SB", 5, "0003-2026-MXBM-LEV-BANECUADOR B.P.", "070-2019-99999", null, "PORTOVIEJO", null));
+            fila("LEVANTAMIENTO SEPS Y SB", 3, "0001-2026-MXBM-LEV-BANECUADOR B.P.", "099-2099-00002", null, "PORTOVIEJO", null),
+            fila("LEVANTAMIENTO SEPS Y SB", 4, "0002-2026-MXBM-LEV-BANECUADOR B.P.", null, null, "EL CARMEN", "0999999999"),
+            fila("LEVANTAMIENTO SEPS Y SB", 5, "0003-2026-MXBM-LEV-BANECUADOR B.P.", "099-2099-00004", null, "PORTOVIEJO", null));
     Map<String, String> tipos = new HashMap<>(Map.of("SB 2026", "SB", "LEVANTAMIENTO SEPS Y SB", "LEV"));
     return new CoactivaOficioExcel.Lectura(CoactivaOficioExcel.agrupar(filas, tipos), List.of(), List.of());
   }
@@ -127,9 +127,9 @@ class CoactivaOficioImportServiceTest {
     assertEquals(1, r.vinculados());
     assertEquals(2, r.sugeridos()); // por fecha (IA) y por cédula
     assertEquals(List.of("LA CONCORDIA"), r.sucursalesSinAgencia());
-    assertEquals(List.of("070-2019-99999"), r.juiciosNoEncontrados());
+    assertEquals(List.of("099-2099-00004"), r.juiciosNoEncontrados());
     String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(r);
-    assertFalse(json.contains("0912345678"));
+    assertFalse(json.contains("0999999999"));
     assertFalse(json.contains("PERSONA DE PRUEBA"));
   }
 

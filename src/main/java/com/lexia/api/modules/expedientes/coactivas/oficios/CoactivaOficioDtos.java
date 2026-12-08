@@ -59,7 +59,29 @@ public final class CoactivaOficioDtos {
 
   public record VincularJuicios(List<UUID> expedienteIds) {}
 
+  /** Cédula del coactivado y su origen: PARTICIPANTE o ANALISIS_IA; nulos si no hay. */
+  public record CedulaDeudor(String cedula, String fuente) {}
+
   public record Siguiente(String tipo, int anio, int secuencial, String numero) {}
+
+  /**
+   * Registro a mano. Sin numeroManual se reserva el siguiente número (LEXIA); con él se guarda tal cual
+   * (MANUAL) y no consume la secuencia.
+   */
+  public record RegistrarOficio(
+      String tipo,
+      Integer anio,
+      String numeroManual,
+      String oficinaCodigo,
+      String objetivo,
+      String entidadDestino,
+      LocalDate fechaProvidencia,
+      LocalDate fechaOficio,
+      List<UUID> expedienteIds,
+      String nroTramite,
+      LocalDate fechaEnvio,
+      String respuestaNumero,
+      LocalDate respuestaFecha) {}
 
   /** Oficio de medidas: se agrupa en uno existente (agregarAOficioId) o se crea uno nuevo. */
   public record DesdeMedidas(
@@ -78,5 +100,40 @@ public final class CoactivaOficioDtos {
       String entidadDestino,
       LocalDate fechaProvidencia,
       LocalDate fechaOficio,
+      List<UUID> expedienteIds) {}
+
+  /** Línea de embargo de la ficha completa (todos los campos opcionales). */
+  public record LineaNueva(
+      BigDecimal monto,
+      String entidadFinanciera,
+      String oficioBanco,
+      String cuentas,
+      String nroTramite,
+      LocalDate fechaEnvio,
+      Boolean transferido,
+      String gestion) {}
+
+  /**
+   * Alta completa desde la pestaña Oficios del expediente. Solo el tipo es obligatorio; sin numeroManual
+   * se reserva el número automático (formato NNNN-AAAA-SIGLAS-TIPO-ENTIDAD), con él se guarda tal cual.
+   */
+  public record NuevoOficio(
+      String tipo,
+      Integer anio,
+      String numeroManual,
+      String oficinaCodigo,
+      String objetivo,
+      String entidadDestino,
+      LocalDate fechaProvidencia,
+      LocalDate fechaOficio,
+      String proceso,
+      String coactivado,
+      String provincia,
+      String sucursal,
+      String nroTramite,
+      LocalDate fechaEnvio,
+      String respuestaNumero,
+      LocalDate respuestaFecha,
+      List<LineaNueva> lineas,
       List<UUID> expedienteIds) {}
 }

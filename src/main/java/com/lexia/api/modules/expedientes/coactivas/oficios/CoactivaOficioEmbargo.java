@@ -83,6 +83,27 @@ public class CoactivaOficioEmbargo implements Persistable<UUID> {
     return e;
   }
 
+  /** Línea nueva desde la ficha completa; sin fecha de oficio (esa va en el oficio). */
+  static CoactivaOficioEmbargo nueva(
+      UUID tenantId, UUID oficioId, int orden, BigDecimal monto, String entidadFinanciera, String oficioBanco,
+      String cuentas, String nroTramite, LocalDate fechaEnvio, Boolean transferido, String gestion) {
+    CoactivaOficioEmbargo e = new CoactivaOficioEmbargo();
+    e.id = UUID.randomUUID();
+    e.tenantId = tenantId;
+    e.oficioId = oficioId;
+    e.orden = orden;
+    e.monto = monto;
+    e.entidadFinanciera = CoactivaOficio.recortar(entidadFinanciera, 160);
+    e.oficioBanco = CoactivaOficio.recortar(oficioBanco, 120);
+    e.cuentas = CoactivaOficio.recortar(cuentas, 400);
+    e.nroTramite = CoactivaOficio.recortar(nroTramite, 80);
+    e.fechaEnvio = fechaEnvio;
+    e.transferido = transferido;
+    e.gestion = CoactivaOficio.recortar(gestion, 300);
+    e.actualizadoAt = Instant.now();
+    return e;
+  }
+
   void editar(String nroTramite, LocalDate fechaEnvio, Boolean transferido, String gestion, UUID usuario) {
     this.nroTramite = CoactivaOficio.recortar(nroTramite, 80);
     this.fechaEnvio = fechaEnvio;
