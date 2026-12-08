@@ -187,10 +187,11 @@ public class NotaryEscrituraService {
    * previsualización en Escrituración.
    */
   @Transactional(readOnly = true)
-  public byte[] previewConValores(UUID remisionId, NotaryDtos.GenerarEscrituraBody body) {
+  public DocxPdfConverter.Resultado previewConValores(
+      UUID remisionId, NotaryDtos.GenerarEscrituraBody body) {
     Preparacion p = preparar(remisionId);
     Render render = renderDocx(p, validarFormulario(body, p.formulario()));
-    return pdf.toPdf(render.docx());
+    return pdf.convertir(render.docx());
   }
 
   @Transactional(readOnly = true)
@@ -214,8 +215,8 @@ public class NotaryEscrituraService {
 
   /** PDF de una escritura ya generada (mismo .docx de descarga). */
   @Transactional(readOnly = true)
-  public byte[] previewPdf(UUID remisionId, UUID escrituraId) {
-    return pdf.toPdf(archivo(remisionId, escrituraId).bytes());
+  public DocxPdfConverter.Resultado previewPdf(UUID remisionId, UUID escrituraId) {
+    return pdf.convertir(archivo(remisionId, escrituraId).bytes());
   }
 
   /** Datos que no vienen del formulario: base del bufete, derivados y perfil. */

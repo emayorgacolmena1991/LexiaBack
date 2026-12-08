@@ -191,10 +191,19 @@ public class CoactivaGenerationService {
         stored,
         resuelto.pendientes().size());
     drafts.save(draft);
-    return new Preview(draft.getId(), pdf.toPdf(docx), respuesta(draft, ctx.plantilla(), resuelto));
+    DocxPdfConverter.Resultado vista = pdf.convertir(docx);
+    return new Preview(
+        draft.getId(),
+        vista.pdf(),
+        vista.conversor(),
+        respuesta(draft, ctx.plantilla(), resuelto));
   }
 
-  public record Preview(UUID draftId, byte[] pdf, VariablesDocumentoResponse variables) {}
+  public record Preview(
+      UUID draftId,
+      byte[] pdf,
+      DocxPdfConverter.Conversor conversor,
+      VariablesDocumentoResponse variables) {}
 
   @Transactional(readOnly = true)
   public Descarga descargar(UUID draftId) {

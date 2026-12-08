@@ -105,7 +105,8 @@ class MinutaGenerationOverridesTest {
     when(extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(CASO, TENANT))
         .thenReturn(List.of());
     DocxPdfConverter pdf = mock(DocxPdfConverter.class);
-    when(pdf.toPdf(any())).thenReturn(new byte[] {1});
+    when(pdf.convertir(any()))
+        .thenReturn(new DocxPdfConverter.Resultado(new byte[] {1}, DocxPdfConverter.Conversor.LIBREOFFICE));
     ActoVariableCatalog actos = mock(ActoVariableCatalog.class);
     when(actos.resolve(anyString(), anyString()))
         .thenReturn(
