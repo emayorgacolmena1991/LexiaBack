@@ -15,4 +15,7 @@ public interface CoactivaParticipanteRepository extends JpaRepository<CoactivaPa
       UUID tenantId, Collection<UUID> expedienteIds);
 
   Optional<CoactivaParticipante> findByIdAndTenantIdAndDeletedAtIsNull(UUID id, UUID tenantId);
+
+  List<CoactivaParticipante> findByTenantIdAndIdentificacionInAndDeletedAtIsNull(
+      UUID tenantId, Collection<String> identificaciones);
 }

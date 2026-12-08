@@ -10,4 +10,7 @@ public interface CoactivaMedidaRepository extends JpaRepository<CoactivaMedida, 
   List<CoactivaMedida> findByTenantIdAndExpedienteIdOrderByCreatedAtDesc(UUID tenantId, UUID expedienteId);
 
   List<CoactivaMedida> findByTenantIdAndExpedienteIdIn(UUID tenantId, Collection<UUID> expedienteIds);
+
+  /** Medidas con fecha en el conjunto dado: sugerencias de juicios para los oficios SB/SEPS por fecha de providencia. */
+  List<CoactivaMedida> findByTenantIdAndFechaIn(UUID tenantId, Collection<java.time.LocalDate> fechas);
 }

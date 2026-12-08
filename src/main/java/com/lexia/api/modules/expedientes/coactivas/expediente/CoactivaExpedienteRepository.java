@@ -30,6 +30,11 @@ public interface CoactivaExpedienteRepository
   List<CoactivaExpediente> findByTenantIdAndNroJuicioInAndDeletedAtIsNull(
       UUID tenantId, Collection<String> nroJuicios);
 
+  List<CoactivaExpediente> findByTenantIdAndOficinaCodigoInAndDeletedAtIsNull(
+      UUID tenantId, Collection<String> oficinaCodigos);
+
+  List<CoactivaExpediente> findByTenantIdAndIdInAndDeletedAtIsNull(UUID tenantId, Collection<UUID> ids);
+
   @Query(
       "select e.semaforo, count(e) from CoactivaExpediente e "
           + "where e.tenantId = :tenantId and e.deletedAt is null group by e.semaforo")

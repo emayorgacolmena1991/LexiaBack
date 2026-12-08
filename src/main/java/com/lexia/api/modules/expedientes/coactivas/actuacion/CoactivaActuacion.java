@@ -93,6 +93,10 @@ public class CoactivaActuacion implements Persistable<UUID> {
     return archivoId;
   }
 
+  public java.time.Instant getCreatedAt() {
+    return createdAt;
+  }
+
   public String getEstado() {
     return estado;
   }
