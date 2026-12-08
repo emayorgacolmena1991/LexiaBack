@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 /**
- * V131-V133: unidades, vigencias delegado/agencia, vistas e informe mensual por oficina. Postgres embebido.
+ * V131-V134: unidades, vigencias, vistas, informe mensual por oficina y oficios. Postgres embebido.
  * Ejecutar con {@code mvnw test -Dtest=CoactivaV131MigrationIT}.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -154,6 +154,86 @@ class CoactivaV131MigrationIT {
           SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
           WHERE n.nspname = 'app' AND c.relrowsecurity
             AND c.relname IN ('coactiva_informe_mensual', 'coactiva_informe_oficina')"""));
+    }
+
+    // V134: oficios. Repetidos permitidos en lo importado, no en lo que emite Lexia.
+    flyway("134").migrate();
+    try (Connection db = conectar(); Statement st = db.createStatement()) {
+      String importado = """
+          INSERT INTO app.coactiva_oficio (tenant_id, tipo, anio, secuencial, numero, numero_normalizado, origen, clave_importacion, sucursal_texto)
+          VALUES ('%s', 'SB', 2026, 1, '0001-2026-MXBM-SB-BANECUADOR B.P.', '0001-2026-MXBM-SB-BANECUADOR B.P.', 'IMPORTADO', '%s', '%s')
+          RETURNING id""";
+      String id = uno(st, importado.formatted(TENANT, "SB|0001|PORTOVIEJO|1", "PORTOVIEJO"));
+      uno(st, importado.formatted(TENANT, "SB|0001|MANTA|1", "MANTA"));
+      SQLException mismaClave = assertThrows(SQLException.class, () -> st.execute(importado.formatted(TENANT, "SB|0001|MANTA|1", "MANTA")));
+      assertEquals("23505", mismaClave.getSQLState());
+      SQLException sinClave = assertThrows(SQLException.class, () -> st.execute("""
+          INSERT INTO app.coactiva_oficio (tenant_id, tipo, anio, secuencial, numero, numero_normalizado, origen)
+          VALUES ('%s', 'SB', 2026, 2, 'x', 'x', 'IMPORTADO')""".formatted(TENANT)));
+      assertEquals("23514", sinClave.getSQLState());
+      String lexia = """
+          INSERT INTO app.coactiva_oficio (tenant_id, tipo, anio, secuencial, numero, numero_normalizado, origen)
+          VALUES ('%s', 'SB', 2026, 40, '0040', '0040', 'LEXIA')""".formatted(TENANT);
+      st.execute(lexia);
+      SQLException repetidoLexia = assertThrows(SQLException.class, () -> st.execute(lexia));
+      assertEquals("23505", repetidoLexia.getSQLState());
+
+      // Líneas de embargo se borran con su oficio.
+      st.execute("INSERT INTO app.coactiva_oficio_embargo (tenant_id, oficio_id, monto) VALUES ('%s', '%s', 116.76)".formatted(TENANT, id));
+      st.execute("DELETE FROM app.coactiva_oficio WHERE id = '%s'".formatted(id));
+      assertEquals("0", uno(st, "SELECT count(*) FROM app.coactiva_oficio_embargo"));
+
+      // Secuencia: la misma sentencia que usa CoactivaOficioRepository.reservar.
+      String reservar = """
+          INSERT INTO app.coactiva_oficio_secuencia AS s (tenant_id, tipo, anio, ultimo)
+          VALUES ('%s', 'SEPS', 2026, GREATEST(39, 0) + 1)
+          ON CONFLICT (tenant_id, tipo, anio)
+          DO UPDATE SET ultimo = GREATEST(s.ultimo, 39) + 1, actualizado_at = now()
+          RETURNING ultimo""".formatted(TENANT);
+      assertEquals("40", uno(st, reservar));
+      assertEquals("41", uno(st, reservar));
+
+      // Siglas y entidad del estudio, y las agencias nuevas con su unidad.
+      assertEquals("MXBM", uno(st, "SELECT param_value FROM app.tenant_parameter WHERE tenant_id = '%s' AND param_key = 'coactivas_oficio_siglas'".formatted(TENANT)));
+      assertEquals("BANECUADOR B.P.", uno(st, "SELECT param_value FROM app.tenant_parameter WHERE tenant_id = '%s' AND param_key = 'coactivas_oficio_entidad'".formatted(TENANT)));
+      assertEquals("CHONE", uno(st, """
+          SELECT u.codigo FROM app.coactiva_unidad_oficina uo JOIN app.coactiva_unidad u ON u.id = uo.unidad_id
+          WHERE uo.tenant_id = '%s' AND uo.oficina_codigo = 'EL_CARMEN' AND uo.vigente_hasta IS NULL""".formatted(TENANT)));
+      assertEquals("MANTA", uno(st, """
+          SELECT u.codigo FROM app.coactiva_unidad_oficina uo JOIN app.coactiva_unidad u ON u.id = uo.unidad_id
+          WHERE uo.tenant_id = '%s' AND uo.oficina_codigo = 'JIPIJAPA'""".formatted(TENANT)));
+      assertEquals("PEDERNALES", uno(st, """
+          SELECT u.codigo FROM app.coactiva_unidad_oficina uo JOIN app.coactiva_unidad u ON u.id = uo.unidad_id
+          WHERE uo.tenant_id = '%s' AND uo.oficina_codigo = 'FLAVIO_ALFARO'""".formatted(TENANT)));
+
+      assertEquals("4", uno(st, """
+          SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'app' AND c.relrowsecurity
+            AND c.relname IN ('coactiva_oficio', 'coactiva_oficio_expediente', 'coactiva_oficio_embargo', 'coactiva_oficio_secuencia')"""));
+    }
+
+    // V135: validación del checklist. Una por ítem y expediente; origen IA o MANUAL.
+    flyway("135").migrate();
+    try (Connection db = conectar(); Statement st = db.createStatement()) {
+      String caso = uno(st, """
+          INSERT INTO app.legal_case (tenant_id, code, case_type, vertical, subject)
+          VALUES ('%s', 'CHK-1', 'ECD', 'COACTIVA', 'Prueba checklist') RETURNING id""".formatted(TENANT));
+      String exp = uno(st, """
+          INSERT INTO app.coactiva_expediente (tenant_id, case_id, nro_juicio)
+          VALUES ('%s', '%s', 'CHK-1') RETURNING id""".formatted(TENANT, caso));
+      String validacion = """
+          INSERT INTO app.coactiva_checklist_validacion (tenant_id, expediente_id, item_codigo, origen, validado_por)
+          VALUES ('%s', '%s', 'LIQUIDACION', '%s', '%s')""";
+      String usuario = "d1000000-0000-7000-8000-000000000001";
+      st.execute(validacion.formatted(TENANT, exp, "IA", usuario));
+      SQLException repetida = assertThrows(SQLException.class, () -> st.execute(validacion.formatted(TENANT, exp, "MANUAL", usuario)));
+      assertEquals("23505", repetida.getSQLState());
+      SQLException origenMalo = assertThrows(SQLException.class, () -> st.execute(validacion.formatted(TENANT, exp, "OTRO", usuario).replace("'LIQUIDACION'", "'RESPUESTA_ENTIDAD'")));
+      assertEquals("23514", origenMalo.getSQLState());
+      assertEquals("1", uno(st, "SELECT count(*) FROM app.coactiva_checklist_validacion WHERE expediente_id = '%s'".formatted(exp)));
+      assertEquals("2", uno(st, """
+          SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'app' AND c.relrowsecurity AND c.relname IN ('coactiva_checklist_validacion', 'coactiva_oficio')"""));
     }
   }
 

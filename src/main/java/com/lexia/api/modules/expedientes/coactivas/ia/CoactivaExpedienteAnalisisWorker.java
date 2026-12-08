@@ -90,8 +90,17 @@ public class CoactivaExpedienteAnalisisWorker {
       INSTRUCCIÓN: La pieza nueva puede cambiar la etapa, cerrar observaciones ya resueltas o agregar tareas. Actualiza etapa_sugerida, resuelve observaciones que el documento cierre y suma acciones nuevas. No elimines hitos confirmados salvo revocatoria explícita.
       """;
   private static final String TIPO_PROMPT = "EXPEDIENTE_UNIFICADO";
+  /**
+   * Texto de respaldo si no hay fila activa en coactiva_prompt_catalog. Debe llevar la misma regla de
+   * notificaciones OPI que la fila de la base (V135).
+   */
   private static final String PROMPT_FALLBACK =
-      "Eres un auditor legal de BanEcuador. Diagnostica el expediente coactivo completo.";
+      "Eres un auditor legal de BanEcuador. Diagnostica el expediente coactivo completo. "
+          + "Notificaciones OPI: en datos_extraidos.notificaciones_opi lista cada notificación de cada persona citada "
+          + "(titular, codeudores y garantes), con: persona, identificacion, medio (\"PERSONAL\", \"BOLETA\" o \"CORREO\"), "
+          + "numero_boleta, fecha (AAAA-MM-DD o null) y firmada (true solo si la razón tiene firma o constancia de quien recibió). "
+          + "Regla de citación por persona: 1 notificación PERSONAL con fecha y firma, o 2 BOLETAS con fecha y firma, "
+          + "o 1 CORREO con fecha. Una sola boleta NO cita. No inventes fechas ni firmas.";
 
   private final CoactivaArchivoRepository archivos;
   private final CoactivaArchivoStorage storage;
