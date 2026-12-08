@@ -26,7 +26,8 @@ public final class CoactivaExcelVista {
 
   public record Cabecera(String v, int colspan, int rowspan) {}
 
-  public record Celda(String v, boolean ia) {}
+  /** {@code ia}: la celda viene de una sugerencia sin confirmar; {@code nota} es su texto. */
+  public record Celda(String v, boolean ia, String nota) {}
 
   public record Hoja(
       String nombre, List<List<Cabecera>> cabecera, List<List<Celda>> filas, int totalFilas, boolean recortada) {}
@@ -122,10 +123,10 @@ public final class CoactivaExcelVista {
       for (int c = 0; c < columnas; c++) {
         Cell cell = row.getCell(c);
         Comment comentario = cell == null ? null : cell.getCellComment();
+        String nota = comentario == null ? null : comentario.getString().getString();
         boolean ia =
-            comentario != null
-                && CoactivaMatrizExcel.NOTA_IA.equals(comentario.getString().getString());
-        fila.add(new Celda(texto(row, c, formato), ia));
+            CoactivaMatrizExcel.NOTA_IA.equals(nota) || CoactivaMatrizExcel.NOTA_SUGERIDO.equals(nota);
+        fila.add(new Celda(texto(row, c, formato), ia, ia ? nota : null));
       }
       filas.add(fila);
     }

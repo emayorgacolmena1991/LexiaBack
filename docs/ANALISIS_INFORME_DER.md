@@ -321,7 +321,7 @@ activarlo para todos.
 | Qué | Para qué |
 |---|---|
 | `coactiva_hito` (nueva) | Una fila por actuación del expediente que no es oficio ni notificación: id, tenant_id, expediente_id, tipo, fecha, numero, valor, descripcion, participante_id, archivo_id, foja, extracto, analisis_id, origen (IA/MANUAL/SISTEMA), columnas de revisión (§4.4), deleted_at. Columnas H, L, M, O, AD–AK, AM–AP |
-| `coactiva_oficio` + `coactiva_oficio_expediente` (nuevas) | §3. Columnas P–AC |
+| `coactiva_oficio` + `coactiva_oficio_expediente` (nuevas) | §3. Columnas P–AC. **Hecho en V134** (07/12), con `coactiva_oficio_embargo` (líneas de EMB) y `coactiva_oficio_secuencia`; el trámite quedó por oficio, no por juicio |
 | `coactiva_notificacion` (cambio) | Agregar `analisis_id`, `foja`, `extracto` y las columnas de revisión. La IA inserta con `fuente = 'IA'`. Columna N |
 | `coactiva_oficina.zonal` (cambio) | La zonal es fija por oficina. Columna B. Llenarla desde el acta |
 | `coactiva_informe_mensual` (nueva, como en el PLAN V56) | Foto del informe: periodo `AAAA-MM`, oficinas, generado_por/at, filas en jsonb, archivo, estado BORRADOR/ENVIADO. Sin esto no se puede volver a sacar el informe de un mes pasado tal como se entregó |
@@ -446,6 +446,31 @@ Reglas:
 19. **Zonal (B).** ¿Es fija por oficina?
 20. **Formato de fechas.** ¿El banco acepta fechas escritas en texto (`4 DE ENERO DE 2023`) o
     exige formato de fecha?
+
+### Dudas de la matriz de oficios (fase 2, 07/12)
+
+Salen al importar `NUMERO DE OFICIOS.xlsx` (378 oficios en 7 pestañas). Entre corchetes, lo que hace
+Lexia mientras no haya respuesta.
+
+21. **Números repetidos.** Dijeron que el número no se repite, pero la matriz trae SB 0001 en
+    Portoviejo y en Manta (trámites distintos), SEPS 0012, LEV 0017, EMB 0086 (dos juicios y dos
+    trámites) y SB 0006/0014/0015/0016 que están en la pestaña SB y también en la de levantamientos
+    con código `-SB-`. ¿Cuál es el bueno, o son oficios distintos que se numeraron mal? *[Se importan
+    todos y quedan «por revisar»; lo que emita Lexia sí es único.]* Aparte: en EMBARGOS, 18 números
+    aparecen en dos filas del mismo juicio; se tomaron como un oficio con dos líneas (otra cuenta u
+    otro banco).
+22. **Sucursales fuera del catálogo.** El Carmen, Jipijapa y Flavio Alfaro no estaban como agencia.
+    *[V134 las agrega: El Carmen → unidad Chone, Jipijapa → Manta, Flavio Alfaro → Pedernales;
+    «CHONE-EL CARMEN» → Chone; «GUAYAQUIL 1/2» → Guayaquil.]* ¿Es correcto?
+23. **Z–AC (Registro de la Propiedad).** No hay pestaña de gravamen al RP. ¿Z–AC salen de los
+    oficios de embargo de inmueble (EBI) dirigidos al registrador, o hay otro control? La pestaña EBI
+    solo trae «FECHA DE RECIBIDO». *[Z = número del EBI al registrador, AA = esa fecha; AB/AC
+    (respuesta) se llenan a mano en la pantalla de oficios.]*
+24. **«PARTE 1 / 2 / 3».** Una misma fecha de providencia repartida en varios oficios SB/SEPS.
+    ¿Cómo se sabe qué juicios van en cada parte? *[Lexia sugiere los mismos juicios a todas las partes
+    y la abogada confirma o descarta.]*
+25. **MDT (Ministerio del Trabajo).** No tiene columna en BASE GENERAL. ¿Va en algún informe?
+    *[Solo se registra.]*
 
 ---
 

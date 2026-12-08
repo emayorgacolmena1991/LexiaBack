@@ -8,8 +8,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lexia.api.modules.expedientes.coactivas.reportes.CoactivaMatrizExcel.Fila;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -51,6 +53,10 @@ final class CoactivaInformeFoto {
       if (f.columnasIa() != null) {
         f.columnasIa().forEach(ia::add);
       }
+      if (f.oficios() != null) {
+        ObjectNode oficios = n.putObject("oficios");
+        f.oficios().forEach((col, v) -> valor(oficios, String.valueOf(col), v));
+      }
     }
     try {
       return JSON.writeValueAsString(arr);
@@ -70,6 +76,13 @@ final class CoactivaInformeFoto {
     for (JsonNode n : arr) {
       Set<Integer> ia = new LinkedHashSet<>();
       n.path("columnasIa").forEach(c -> ia.add(c.asInt()));
+      // Fotos anteriores a la fase 2 no traen la clave «oficios»: null = actualizar para verlos.
+      Map<Integer, Object> oficios = null;
+      if (n.has("oficios")) {
+        Map<Integer, Object> mapa = new LinkedHashMap<>();
+        n.get("oficios").fields().forEachRemaining(e -> mapa.put(Integer.valueOf(e.getKey()), valor(e.getValue())));
+        oficios = mapa;
+      }
       filas.add(
           new Fila(
               texto(n, "operacion"),
@@ -92,7 +105,8 @@ final class CoactivaInformeFoto {
               valor(n.get("fechaConvenio")),
               valor(n.get("resolucionConvenio")),
               valor(n.get("cuotasConvenio")),
-              ia));
+              ia,
+              oficios));
     }
     return filas;
   }
