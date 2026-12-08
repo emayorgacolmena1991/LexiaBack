@@ -21,6 +21,7 @@ import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipan
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaSemaforoService;
 import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActa;
 import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActaRepository;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioInforme;
 import com.lexia.api.modules.expedientes.coactivas.reportes.CoactivaMatrizExcel.Fila;
 import com.lexia.api.modules.expedientes.coactivas.reportes.CoactivaMatrizExcel.Interviniente;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaFechaTexto;
@@ -85,6 +86,7 @@ public class CoactivaMatrizService {
   private final AppUserRepository usuarios;
   private final CoactivaInformeMensualRepository informes;
   private final CoactivaInformeOficinaRepository informeOficinas;
+  private final CoactivaOficioInforme oficiosInforme;
   private final ZoneId zona;
 
   public CoactivaMatrizService(
@@ -104,6 +106,7 @@ public class CoactivaMatrizService {
       AppUserRepository usuarios,
       CoactivaInformeMensualRepository informes,
       CoactivaInformeOficinaRepository informeOficinas,
+      CoactivaOficioInforme oficiosInforme,
       @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.authorization = authorization;
     this.expedientes = expedientes;
@@ -121,6 +124,7 @@ public class CoactivaMatrizService {
     this.usuarios = usuarios;
     this.informes = informes;
     this.informeOficinas = informeOficinas;
+    this.oficiosInforme = oficiosInforme;
     this.zona = ZoneId.of(zonaHoraria);
   }
 
@@ -215,7 +219,13 @@ public class CoactivaMatrizService {
    * {@code origen}: {@link #ORIGEN_INFORME} si sale de la foto guardada en el informe del mes,
    * {@link #ORIGEN_VIVO} si se calcula ahora (oficina aún no agregada).
    */
-  public record InformeVista(CoactivaExcelVista.Vista excel, int total, long sinEtapaConfirmada, String origen) {}
+  public record InformeVista(
+      CoactivaExcelVista.Vista excel,
+      int total,
+      long sinEtapaConfirmada,
+      String origen,
+      long conOficios,
+      long pendientesOficios) {}
 
   public static final String ORIGEN_INFORME = "INFORME";
   public static final String ORIGEN_VIVO = "VIVO";
@@ -284,7 +294,10 @@ public class CoactivaMatrizService {
         CoactivaExcelVista.leer(
             nombreArchivo(prefijo, oficina, periodo), bytes, Map.of(CoactivaMatrizExcel.HOJA, oficial ? 3 : 1), 1);
     long sinEtapa = f.filas().stream().filter(x -> x.etapa() == null).count();
-    return new InformeVista(excel, f.filas().size(), sinEtapa, f.origen());
+    // Fotos guardadas antes de los oficios: P-AC vacíos hasta pulsar Actualizar en la oficina.
+    long pendientes = f.filas().stream().filter(x -> x.oficios() == null).count();
+    long conOficios = f.filas().stream().filter(x -> x.oficios() != null && !x.oficios().isEmpty()).count();
+    return new InformeVista(excel, f.filas().size(), sinEtapa, f.origen(), conOficios, pendientes);
   }
 
   private static String codigoPedido(InformePedido pedido, Map<String, CoactivaOficina> catalogo) {
@@ -788,6 +801,7 @@ public class CoactivaMatrizService {
             .collect(Collectors.toMap(CoactivaActa::getId, CoactivaActa::getUecNombre));
     String bufete = tenants.findById(tenantId).map(Tenant::getName).orElse(null);
     Map<UUID, Map<String, Object>> datosIa = datosIaVigentes(tenantId, ids);
+    Map<UUID, CoactivaOficioInforme.Columnas> oficiosPorExp = oficiosInforme.columnas(tenantId, ids, fin);
     Map<UUID, String> saePorId =
         usuarios
             .findAllById(
@@ -823,6 +837,10 @@ public class CoactivaMatrizService {
       Object resolucion =
           marcar(textoIa(ia, "numero_resolucion_facilidad"), CoactivaMatrizExcel.COL_RESOLUCION_CONVENIO, columnasIa);
       Object cuotas = marcar(cuotasIa(ia), CoactivaMatrizExcel.COL_CUOTAS_CONVENIO, columnasIa);
+      CoactivaOficioInforme.Columnas oficiosExp = oficiosPorExp.get(e.getId());
+      if (oficiosExp != null) {
+        columnasIa.addAll(oficiosExp.sugeridas()); // vínculo sugerido, sin confirmar: amarillo
+      }
       String sae = e.getSaeUserId() != null && saePorId.containsKey(e.getSaeUserId()) ? saePorId.get(e.getSaeUserId()) : bufete;
 
       filas.add(
@@ -847,7 +865,8 @@ public class CoactivaMatrizService {
               fechaConvenio,
               resolucion,
               cuotas,
-              columnasIa));
+              columnasIa,
+              oficiosExp == null ? Map.of() : oficiosExp.valores()));
 
       Set<UUID> sinNotificar = semaforo.participantesSinNotificarOpi(gente, notificacionesExp);
       Map<UUID, List<CoactivaNotificacion>> opiPorPersona =

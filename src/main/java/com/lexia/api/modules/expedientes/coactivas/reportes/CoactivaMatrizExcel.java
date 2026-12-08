@@ -55,6 +55,9 @@ final class CoactivaMatrizExcel {
   static final int COL_AUTO_PAGO = 12;
   static final int COL_CITACION = 13;
   static final int COL_PROVIDENCIA_MEDIDAS = 14;
+  /** P-AC: oficios (SB, SEPS, ANT/ATM/EMOV/CTE y Registro de la Propiedad). */
+  static final int COL_PRIMERA_OFICIO = 15;
+  static final int COL_ULTIMA_OFICIO = 28;
   static final int COL_CONVENIO = 37;
   static final int COL_FECHA_CONVENIO = 38;
   static final int COL_RESOLUCION_CONVENIO = 39;
@@ -67,6 +70,8 @@ final class CoactivaMatrizExcel {
 
   /** Comentario de las celdas que vienen del análisis de IA y la abogada no ha confirmado. */
   static final String NOTA_IA = "Sugerido por IA, sin confirmar";
+  /** Comentario de los oficios sugeridos (P-AC) que la abogada no ha confirmado. */
+  static final String NOTA_SUGERIDO = "Sugerido, sin confirmar";
 
   /**
    * Una fila de BASE GENERAL con lo que Lexia conoce del juicio. Los campos {@code Object} son una
@@ -94,7 +99,25 @@ final class CoactivaMatrizExcel {
       Object fechaConvenio,
       Object resolucionConvenio,
       Object cuotasConvenio,
-      Set<Integer> columnasIa) {}
+      Set<Integer> columnasIa,
+      Map<Integer, Object> oficios) {
+
+    /**
+     * Columnas P-AC desde los oficios. {@code oficios} null = foto guardada antes de los oficios: P-AC
+     * quedan vacíos y la pantalla pide actualizar la oficina. Mapa vacío = se consultaron los oficios y
+     * el juicio no tiene ninguno: P-AC en NO.
+     */
+    Fila(
+        String operacion, Object zonal, String oficina, String uec, String cliente, String delegado, String abogado,
+        String juicio, String etapa, LocalDate ultimaActuacion, LocalDate citacion, LocalDate providenciaMedidas,
+        boolean convenio, String observaciones, String etapaAnterior, LocalDate fechaCambioEtapa, Object autoPago,
+        Object fechaConvenio, Object resolucionConvenio, Object cuotasConvenio, Set<Integer> columnasIa) {
+      this(
+          operacion, zonal, oficina, uec, cliente, delegado, abogado, juicio, etapa, ultimaActuacion, citacion,
+          providenciaMedidas, convenio, observaciones, etapaAnterior, fechaCambioEtapa, autoPago, fechaConvenio,
+          resolucionConvenio, cuotasConvenio, columnasIa, Map.of());
+    }
+  }
 
   /** Una persona del juicio en la hoja INTERVINIENTES. */
   record Interviniente(
@@ -160,7 +183,7 @@ final class CoactivaMatrizExcel {
           boolean deIa = fila.columnasIa().contains(c) && valor != null && !NO.equals(valor);
           if (deIa) {
             estilo = amarillos.computeIfAbsent(estilo, base -> amarillo(wb, base));
-            comentar(dibujo, ayuda, cell);
+            comentar(dibujo, ayuda, cell, c >= COL_PRIMERA_OFICIO && c <= COL_ULTIMA_OFICIO ? NOTA_SUGERIDO : NOTA_IA);
           }
           cell.setCellStyle(estilo);
           escribir(cell, valor);
@@ -235,8 +258,17 @@ final class CoactivaMatrizExcel {
     v[COL_FECHA_CONVENIO] = f.fechaConvenio();
     v[COL_RESOLUCION_CONVENIO] = f.resolucionConvenio();
     v[COL_CUOTAS_CONVENIO] = f.cuotasConvenio();
+    // P-AC: oficios SB, SEPS, tránsito y Registro de la Propiedad.
+    if (f.oficios() != null) {
+      f.oficios().forEach((col, valor) -> {
+        if (col >= COL_PRIMERA_OFICIO && col <= COL_ULTIMA_OFICIO) {
+          v[col] = valor;
+        }
+      });
+    }
     for (int c = COL_ETAPA; c <= COL_ULTIMA_BANCO_CON_NO; c++) {
-      if (v[c] == null) {
+      boolean sinConsultar = f.oficios() == null && c >= COL_PRIMERA_OFICIO && c <= COL_ULTIMA_OFICIO;
+      if (v[c] == null && !sinConsultar) {
         v[c] = NO;
       }
     }
@@ -256,14 +288,14 @@ final class CoactivaMatrizExcel {
     return estilo;
   }
 
-  private static void comentar(Drawing<?> dibujo, CreationHelper ayuda, Cell cell) {
+  private static void comentar(Drawing<?> dibujo, CreationHelper ayuda, Cell cell, String nota) {
     ClientAnchor ancla = ayuda.createClientAnchor();
     ancla.setCol1(cell.getColumnIndex());
     ancla.setCol2(cell.getColumnIndex() + 3);
     ancla.setRow1(cell.getRowIndex());
     ancla.setRow2(cell.getRowIndex() + 2);
     Comment comentario = dibujo.createCellComment(ancla);
-    comentario.setString(ayuda.createRichTextString(NOTA_IA));
+    comentario.setString(ayuda.createRichTextString(nota));
     comentario.setAuthor("Lexia");
     cell.setCellComment(comentario);
   }
