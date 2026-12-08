@@ -59,9 +59,16 @@ public class EjdGateEvaluationService {
 
   @Transactional
   public void refreshForCase(LegalCase legalCase) {
-    if (legalCase == null
-        || !CaseWorkflowTypes.isOrchestrated(legalCase.getCaseType())
-        || legalCase.getProcessDefinitionId() == null) {
+    if (!debeEvaluar(legalCase)) {
+      return;
+    }
+    refreshForCase(legalCase, validationEvaluation.cargarDatos(legalCase));
+  }
+
+  /** Igual que refreshForCase(LegalCase) con los datos ya cargados por la validación del mismo request. */
+  @Transactional
+  public void refreshForCase(LegalCase legalCase, EjdValidationEvaluationService.DatosEvaluacion datos) {
+    if (!debeEvaluar(legalCase)) {
       return;
     }
     UUID tenantId = legalCase.getTenantId();
@@ -85,11 +92,11 @@ public class EjdGateEvaluationService {
       }
       String code = def.getCode();
       if ("G-001".equals(code)) {
-        applyDocumentGate(caseGate, legalCase);
+        applyDocumentGate(caseGate, legalCase, datos);
         continue;
       }
       if ("CO-G-001".equals(code)) {
-        applyExecutiveTitleGate(caseGate, legalCase);
+        applyExecutiveTitleGate(caseGate, datos);
         continue;
       }
       String minStage = MANUAL_GATE_MIN_STAGE.get(code);
@@ -144,16 +151,23 @@ public class EjdGateEvaluationService {
     return null;
   }
 
-  private void applyExecutiveTitleGate(CaseGate caseGate, LegalCase legalCase) {
+  private static boolean debeEvaluar(LegalCase legalCase) {
+    return legalCase != null
+        && CaseWorkflowTypes.isOrchestrated(legalCase.getCaseType())
+        && legalCase.getProcessDefinitionId() != null;
+  }
+
+  private void applyExecutiveTitleGate(CaseGate caseGate, EjdValidationEvaluationService.DatosEvaluacion datos) {
     boolean ok =
-        validationEvaluation.presentDocumentTypeCodes(legalCase).stream()
+        validationEvaluation.presentDocumentTypeCodes(datos).stream()
             .anyMatch(type -> type.contains("TITULO") || type.contains("EJECUTIVO"));
     caseGate.applyResult(ok ? "PASS" : "FAIL");
     caseGates.save(caseGate);
   }
 
-  private void applyDocumentGate(CaseGate caseGate, LegalCase legalCase) {
-    var snapshot = validationEvaluation.snapshotForGateG001(legalCase);
+  private void applyDocumentGate(
+      CaseGate caseGate, LegalCase legalCase, EjdValidationEvaluationService.DatosEvaluacion datos) {
+    var snapshot = validationEvaluation.snapshotForGateG001(legalCase, datos);
     caseGate.applyResult(snapshot.gateResult());
     caseGates.save(caseGate);
   }

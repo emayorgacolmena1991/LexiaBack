@@ -18,14 +18,17 @@ public class CaseGateResolutionService {
   private final CaseGateRepository caseGates;
   private final CaseNoteRepository caseNotes;
   private final AuthorizationService authorization;
+  private final EvaluacionHuella evaluacionHuella;
 
   public CaseGateResolutionService(
       CaseGateRepository caseGates,
       CaseNoteRepository caseNotes,
-      AuthorizationService authorization) {
+      AuthorizationService authorization,
+      EvaluacionHuella evaluacionHuella) {
     this.caseGates = caseGates;
     this.caseNotes = caseNotes;
     this.authorization = authorization;
+    this.evaluacionHuella = evaluacionHuella;
   }
 
   @Transactional
@@ -33,6 +36,7 @@ public class CaseGateResolutionService {
     authorization.requirePermission("expedientes:caso:escribir");
     UUID tenantId = AuthContext.require().tenantId();
     UUID userId = AuthContext.require().userId();
+    evaluacionHuella.invalidar(tenantId, caseId);
 
     CaseGate gate =
         caseGates.findByIdAndTenantId(caseGateId, tenantId)
