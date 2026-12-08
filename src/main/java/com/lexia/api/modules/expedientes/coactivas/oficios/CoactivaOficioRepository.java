@@ -87,4 +87,7 @@ public interface CoactivaOficioRepository extends JpaRepository<CoactivaOficio, 
   /** Oficios del mismo tipo, fecha de providencia y oficina que aún no se han enviado (candidatos a agrupar). */
   List<CoactivaOficio> findByTenantIdAndTipoAndFechaProvidenciaAndOficinaCodigoAndFechaEnvioIsNullAndOrigenNotAndDeletedAtIsNull(
       UUID tenantId, String tipo, java.time.LocalDate fechaProvidencia, String oficinaCodigo, String origen);
+
+  boolean existsByTenantIdAndTipoAndAnioAndSecuencialAndOrigenNotAndDeletedAtIsNull(
+      UUID tenantId, String tipo, Integer anio, Integer secuencial, String origen);
 }

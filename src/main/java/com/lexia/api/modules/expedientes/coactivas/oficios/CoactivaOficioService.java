@@ -7,12 +7,20 @@ import com.lexia.api.modules.expedientes.coactivas.CoactivaPermisos;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaOficinaRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteRepository;
+import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipante;
+import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioSugerencias.Candidato;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioSugerencias.Pedido;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.CedulaDeudor;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.CrearOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.DesdeMedidas;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.EditarOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.JuicioItem;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.LineaItem;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.LineaNueva;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.NuevoOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.OficioItem;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.RegistrarOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.Siguiente;
 import com.lexia.api.modules.identity.AuthorizationService;
 import com.lexia.api.modules.identity.TenantParameter;
@@ -22,11 +30,13 @@ import java.util.Objects;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -55,6 +65,8 @@ public class CoactivaOficioService {
   private final CoactivaExpedienteRepository expedientes;
   private final CoactivaOficinaRepository oficinas;
   private final TenantParameterRepository parametros;
+  private final CoactivaParticipanteRepository participantes;
+  private final CoactivaOficioSugerencias sugerencias;
   private final ZoneId zona;
 
   public CoactivaOficioService(
@@ -65,6 +77,8 @@ public class CoactivaOficioService {
       CoactivaExpedienteRepository expedientes,
       CoactivaOficinaRepository oficinas,
       TenantParameterRepository parametros,
+      CoactivaParticipanteRepository participantes,
+      CoactivaOficioSugerencias sugerencias,
       @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.authorization = authorization;
     this.oficios = oficios;
@@ -73,7 +87,76 @@ public class CoactivaOficioService {
     this.expedientes = expedientes;
     this.oficinas = oficinas;
     this.parametros = parametros;
+    this.participantes = participantes;
+    this.sugerencias = sugerencias;
     this.zona = ZoneId.of(zonaHoraria);
+  }
+
+  /**
+   * Cédula del coactivado principal (DEUDOR de menor orden) de los juicios vinculados a cada oficio.
+   * Clave: id del oficio. Sin juicio con deudor identificado, el oficio no aparece.
+   */
+  @Transactional(readOnly = true)
+  public Map<UUID, String> cedulasPrincipales(Collection<OficioItem> items) {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    UUID tenantId = AuthContext.require().tenantId();
+    Set<UUID> expedienteIds = new LinkedHashSet<>();
+    for (OficioItem o : items) {
+      if (o.juicios() != null) o.juicios().forEach(j -> { if (j.expedienteId() != null) expedienteIds.add(j.expedienteId()); });
+    }
+    if (expedienteIds.isEmpty()) return Map.of();
+    Map<UUID, CoactivaParticipante> principal = new HashMap<>();
+    for (CoactivaParticipante p : participantes.findByTenantIdAndExpedienteIdInAndDeletedAtIsNull(tenantId, expedienteIds)) {
+      if (!CoactivaParticipante.DEUDOR.equals(p.getRol()) || p.getIdentificacion() == null || p.getIdentificacion().isBlank()) continue;
+      principal.merge(p.getExpedienteId(), p, (a, b) -> b.getOrden() < a.getOrden() ? b : a);
+    }
+    Map<UUID, String> porExpediente = new HashMap<>();
+    principal.forEach((expedienteId, p) -> porExpediente.put(expedienteId, p.getIdentificacion()));
+    Set<UUID> sinCedula = new LinkedHashSet<>(expedienteIds);
+    sinCedula.removeAll(porExpediente.keySet());
+    if (!sinCedula.isEmpty()) {
+      // Sin participante con cédula: la que leyó la IA en el análisis vigente.
+      porExpediente.putAll(sugerencias.cedulasIa(tenantId, sinCedula));
+    }
+    Map<UUID, String> salida = new HashMap<>();
+    for (OficioItem o : items) {
+      if (o.juicios() == null) continue;
+      o.juicios().stream()
+          .map(j -> porExpediente.get(j.expedienteId()))
+          .filter(Objects::nonNull)
+          .findFirst()
+          .ifPresent(cedula -> salida.put(o.id(), cedula));
+    }
+    return salida;
+  }
+
+  /** Cédula del coactivado principal del expediente y de dónde sale: participante o análisis de IA. */
+  @Transactional(readOnly = true)
+  public CedulaDeudor cedulaDeudor(UUID expedienteId) {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    UUID tenantId = AuthContext.require().tenantId();
+    if (expedientes.findByIdAndTenantIdAndDeletedAtIsNull(expedienteId, tenantId).isEmpty()) {
+      throw ApiException.notFound("El expediente no existe.");
+    }
+    Optional<CoactivaParticipante> deudor =
+        participantes.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, expedienteId).stream()
+            .filter(p -> CoactivaParticipante.DEUDOR.equals(p.getRol()) && !blank(p.getIdentificacion()))
+            .findFirst();
+    if (deudor.isPresent()) {
+      return new CedulaDeudor(deudor.get().getIdentificacion(), "PARTICIPANTE");
+    }
+    String ia = sugerencias.cedulasIa(tenantId, List.of(expedienteId)).get(expedienteId);
+    return ia == null ? new CedulaDeudor(null, null) : new CedulaDeudor(ia, "ANALISIS_IA");
+  }
+
+  /** Juicios de la oficina con providencia de medidas en esa fecha (mismo criterio que la importación). */
+  @Transactional(readOnly = true)
+  public List<UUID> juiciosPorProvidencia(String oficinaCodigo, LocalDate fecha) {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    UUID tenantId = AuthContext.require().tenantId();
+    if (oficinaCodigo == null || oficinaCodigo.isBlank() || fecha == null) return List.of();
+    Map<Pedido, List<Candidato>> r = sugerencias.buscar(tenantId, List.of(new Pedido(oficinaCodigo, fecha)));
+    return r.values().stream().flatMap(List::stream).map(Candidato::expedienteId).distinct().toList();
   }
 
   /** {@code tipo}: un código (SB, SEPS…), TRANSITO (ANT/ATM/EMOV/CTE) o null (todos). */
@@ -138,7 +221,7 @@ public class CoactivaOficioService {
     AuthPrincipal principal = AuthContext.require();
     UUID tenantId = principal.tenantId();
     CoactivaOficio oficio = exigir(tenantId, id);
-    Set<UUID> pedidos = expedienteIds == null ? Set.of() : new LinkedHashSet<>(expedienteIds);
+    Set<UUID> pedidos = expedienteIds == null ? new LinkedHashSet<>() : new LinkedHashSet<>(expedienteIds);
     pedidos.remove(null);
     if (pedidos.isEmpty()) {
       throw ApiException.badRequest("Elige al menos un juicio.");
@@ -198,6 +281,62 @@ public class CoactivaOficioService {
   }
 
   /** Reserva el siguiente número y crea el oficio (origen LEXIA). */
+  /** Registro a mano: número reservado o número especial; los campos opcionales se guardan después. */
+  @Transactional
+  public OficioItem registrarManual(RegistrarOficio body) {
+    if (body == null) {
+      throw ApiException.badRequest("Faltan los datos del oficio.");
+    }
+    OficioItem base =
+        blank(body.numeroManual())
+            ? crear(new CrearOficio(body.tipo(), body.anio(), body.oficinaCodigo(), body.objetivo(), body.entidadDestino(),
+                body.fechaProvidencia(), body.fechaOficio(), body.expedienteIds()))
+            : registrarNumeroEspecial(body);
+    if (body.nroTramite() != null || body.fechaEnvio() != null || body.respuestaNumero() != null || body.respuestaFecha() != null) {
+      base = editar(base.id(), new EditarOficio(
+          blank(body.nroTramite()) ? null : body.nroTramite().trim(),
+          body.fechaEnvio(),
+          blank(body.respuestaNumero()) ? null : body.respuestaNumero().trim(),
+          body.respuestaFecha()));
+    }
+    return base;
+  }
+
+  private OficioItem registrarNumeroEspecial(RegistrarOficio body) {
+    authorization.requirePermission(CoactivaPermisos.ESCRIBIR);
+    AuthPrincipal principal = AuthContext.require();
+    UUID tenantId = principal.tenantId();
+    String literal = body.numeroManual().trim();
+    CoactivaOficioNumero n =
+        CoactivaOficioNumero.leer(literal)
+            .orElseThrow(() -> ApiException.badRequest("El número debe tener la forma NNNN-AAAA-SIGLAS-TIPO-ENTIDAD."));
+    String t = tipo(body.tipo());
+    if (!t.equals(n.tipo())) {
+      throw ApiException.badRequest("El número no corresponde al tipo " + t + ".");
+    }
+    if (oficios.existsByTenantIdAndTipoAndAnioAndSecuencialAndOrigenNotAndDeletedAtIsNull(
+            tenantId, t, n.anio(), n.secuencial(), CoactivaOficio.IMPORTADO)
+        || oficios.existsByTenantIdAndNumeroNormalizadoAndDeletedAtIsNull(tenantId, CoactivaOficioNumero.normalizar(literal))) {
+      throw ApiException.conflict("Ya existe un oficio con el número " + literal + ".");
+    }
+    String oficina = blank(body.oficinaCodigo()) ? null : body.oficinaCodigo().trim().toUpperCase(Locale.ROOT);
+    String nombreOficina = null;
+    if (oficina != null) {
+      var encontrada = oficinas.findByTenantIdAndCodigo(tenantId, oficina);
+      if (encontrada.isEmpty()) {
+        throw ApiException.badRequest("La oficina " + oficina + " no existe.");
+      }
+      nombreOficina = encontrada.get().getNombre();
+    }
+    CoactivaOficio oficio = CoactivaOficio.create(tenantId, n, literal, CoactivaOficio.MANUAL, principal.userId());
+    oficio.datosNuevos(oficina, nombreOficina, body.objetivo(), body.entidadDestino(), body.fechaProvidencia(), body.fechaOficio());
+    oficios.saveAndFlush(oficio);
+    if (body.expedienteIds() != null && !body.expedienteIds().isEmpty()) {
+      return vincular(oficio.getId(), body.expedienteIds());
+    }
+    return items(tenantId, List.of(oficio)).get(0);
+  }
+
   /** Oficios LEXIA/MANUAL del mismo tipo, fecha de providencia y oficina que aún no se han enviado. */
   @Transactional(readOnly = true)
   public List<OficioItem> agrupables(String tipo, LocalDate fechaProvidencia, String oficinaCodigo) {
@@ -269,6 +408,46 @@ public class CoactivaOficioService {
     oficios.saveAndFlush(oficio);
     if (body.expedienteIds() != null && !body.expedienteIds().isEmpty()) {
       return vincular(oficio.getId(), body.expedienteIds());
+    }
+    return items(tenantId, List.of(oficio)).get(0);
+  }
+
+  /**
+   * Alta completa desde el expediente: número automático o especial (mismas reglas que registrarManual),
+   * todos los campos de la ficha y las líneas de embargo. Todo es opcional salvo el tipo.
+   */
+  @Transactional
+  public OficioItem crearCompleto(NuevoOficio body) {
+    authorization.requirePermission(CoactivaPermisos.ESCRIBIR);
+    if (body == null) {
+      throw ApiException.badRequest("Faltan los datos del oficio.");
+    }
+    AuthPrincipal principal = AuthContext.require();
+    UUID tenantId = principal.tenantId();
+    OficioItem base =
+        registrarManual(
+            new RegistrarOficio(
+                body.tipo(), body.anio(), body.numeroManual(), body.oficinaCodigo(), body.objetivo(), body.entidadDestino(),
+                body.fechaProvidencia(), body.fechaOficio(), body.expedienteIds(), body.nroTramite(), body.fechaEnvio(),
+                body.respuestaNumero(), body.respuestaFecha()));
+    CoactivaOficio oficio = exigir(tenantId, base.id());
+    oficio.datosCompletos(
+        body.proceso(), body.coactivado(), body.provincia(), body.sucursal(), body.nroTramite(), body.fechaEnvio(),
+        body.respuestaNumero(), body.respuestaFecha(), principal.userId());
+    oficios.save(oficio);
+    if (body.lineas() != null) {
+      List<CoactivaOficioEmbargo> nuevas = new ArrayList<>();
+      int orden = 1;
+      for (LineaNueva l : body.lineas()) {
+        if (l == null || (l.monto() == null && blank(l.entidadFinanciera()) && blank(l.oficioBanco()) && blank(l.cuentas())
+            && blank(l.nroTramite()) && l.fechaEnvio() == null && l.transferido() == null && blank(l.gestion()))) {
+          continue;
+        }
+        nuevas.add(CoactivaOficioEmbargo.nueva(
+            tenantId, oficio.getId(), orden++, l.monto(), l.entidadFinanciera(), l.oficioBanco(), l.cuentas(),
+            l.nroTramite(), l.fechaEnvio(), l.transferido(), l.gestion()));
+      }
+      lineas.saveAll(nuevas);
     }
     return items(tenantId, List.of(oficio)).get(0);
   }

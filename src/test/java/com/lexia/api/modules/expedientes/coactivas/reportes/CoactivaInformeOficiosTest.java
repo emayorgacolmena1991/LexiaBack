@@ -24,10 +24,10 @@ class CoactivaInformeOficiosTest {
   void columnasDeOficios() {
     Object[] v =
         CoactivaMatrizExcel.valores(
-            fila(Map.of(15, "0009-2026-MXBM-SB-BANECUADOR B.P.", 16, LocalDate.of(2026, 3, 2), 17, "1239742", 44, "fuera")));
+            fila(Map.of(15, "0009-2026-MXBM-SB-BANECUADOR B.P.", 16, LocalDate.of(2026, 3, 2), 17, "1000001", 44, "fuera")));
     assertEquals("0009-2026-MXBM-SB-BANECUADOR B.P.", v[15]);
     assertEquals(LocalDate.of(2026, 3, 2), v[16]);
-    assertEquals("1239742", v[17]);
+    assertEquals("1000001", v[17]);
     assertEquals(CoactivaMatrizExcel.NO, v[18]); // sin SEPS
     assertEquals(CoactivaMatrizExcel.NO, v[28]);
     assertEquals(null, v[44]); // fuera de P-AC no se escribe
@@ -35,7 +35,7 @@ class CoactivaInformeOficiosTest {
 
   @Test
   void fotoConservaOficiosYLasViejasSalenVacias() {
-    Fila f = fila(Map.of(15, "0009-2026-MXBM-SB-BANECUADOR B.P.", 16, LocalDate.of(2026, 3, 2), 17, "1239742"));
+    Fila f = fila(Map.of(15, "0009-2026-MXBM-SB-BANECUADOR B.P.", 16, LocalDate.of(2026, 3, 2), 17, "1000001"));
     Fila leida = CoactivaInformeFoto.leer(CoactivaInformeFoto.escribir(List.of(f))).get(0);
     assertEquals(f.oficios(), leida.oficios());
     assertEquals(Set.of(19), leida.columnasIa());

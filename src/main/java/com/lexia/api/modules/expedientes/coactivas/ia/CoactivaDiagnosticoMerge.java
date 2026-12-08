@@ -250,7 +250,8 @@ public final class CoactivaDiagnosticoMerge {
       }
       Integer inicio = doc.fojaInicio() != null ? doc.fojaInicio() : anterior.fojaInicio();
       Integer fin = doc.fojaFin() != null ? doc.fojaFin() : anterior.fojaFin();
-      porTipo.put(key, new Documento(doc.tipo(), inicio, fin, true));
+      String numero = doc.numero() != null ? doc.numero() : anterior.numero();
+      porTipo.put(key, new Documento(doc.tipo(), inicio, fin, true, numero));
     }
     return List.copyOf(porTipo.values());
   }
@@ -292,7 +293,7 @@ public final class CoactivaDiagnosticoMerge {
       boolean presente = item.path("presente").asBoolean(false);
       Integer foja = entero(item, "foja_inicio", "fojaInicio");
       Integer fin = entero(item, "foja_fin", "fojaFin");
-      items.add(new Documento(tipo, foja, fin, presente));
+      items.add(new Documento(tipo, foja, fin, presente, texto(item, "numero_oficio")));
     }
     return items;
   }

@@ -18,6 +18,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
@@ -43,7 +44,8 @@ public class CoactivaOficioDetectadoService {
   private static final ZoneId ZONA = ZoneId.of("America/Guayaquil");
 
   /** Un oficio detectado. {@code registrado} indica que ya existe como oficio IA del expediente. */
-  public record Detectado(String tipoDocumento, Integer fojaInicio, Integer fojaFin, boolean registrado) {}
+  public record Detectado(
+      String tipoDocumento, String tipo, String nombre, Integer fojaInicio, Integer fojaFin, String numero, boolean registrado) {}
 
   public record Registro(Integer fojaInicio, Integer fojaFin, String numero) {}
 
@@ -105,7 +107,13 @@ public class CoactivaOficioDetectadoService {
     List<Detectado> salida = new ArrayList<>();
     for (CoactivaDiagnostico.Documento d : documentos(tenantId, expedienteId)) {
       salida.add(new Detectado(
-          TIPO_DOCUMENTO_OFICIO, d.fojaInicio(), d.fojaFin(), registrados.contains(clave(d.fojaInicio(), d.fojaFin()))));
+          d.tipo(),
+          tipoOficio(d.tipo()),
+          nombreDocumento(d.tipo()),
+          d.fojaInicio(),
+          d.fojaFin(),
+          d.numero(),
+          registrados.contains(clave(d.fojaInicio(), d.fojaFin()))));
     }
     return salida;
   }
@@ -154,7 +162,7 @@ public class CoactivaOficioDetectadoService {
         continue;
       }
       return diag.documentos().stream()
-          .filter(d -> d.presente() && TIPO_DOCUMENTO_OFICIO.equalsIgnoreCase(d.tipo()))
+          .filter(d -> d.presente() && esOficio(d.tipo()))
           .toList();
     }
     return List.of();
@@ -173,6 +181,31 @@ public class CoactivaOficioDetectadoService {
         .filter(o -> CoactivaOficio.ORIGEN_IA.equals(o.getOrigen()))
         .map(o -> clave(o.getFojaInicio(), o.getFojaFin()))
         .collect(Collectors.toSet());
+  }
+
+  /** Tipos de oficio del análisis: OFICIO, OFICIO_RETENCION_SB_SEPS, OFICIO_TRANSITO_…, OFICIO_REGISTRO_PROPIEDAD… */
+  static boolean esOficio(String tipo) {
+    if (tipo == null) return false;
+    String t = tipo.trim().toUpperCase(Locale.ROOT);
+    return t.equals(TIPO_DOCUMENTO_OFICIO) || t.startsWith(TIPO_DOCUMENTO_OFICIO + "_");
+  }
+
+  /** Código de pestaña según las palabras del tipo; null si no se reconoce. SB gana si aparece junto a SEPS. */
+  static String tipoOficio(String tipo) {
+    if (tipo == null) return null;
+    Set<String> palabras = Set.copyOf(List.of(tipo.toUpperCase(Locale.ROOT).replace('_', ' ').trim().split("\s+")));
+    if (palabras.contains("SB")) return "SB";
+    if (palabras.contains("SEPS")) return "SEPS";
+    if (palabras.stream().anyMatch(Set.of("TRANSITO", "ANT", "ATM", "EMOV", "CTE")::contains)) return "ANT";
+    if (palabras.stream().anyMatch(Set.of("REGISTRO", "PROPIEDAD", "REGISTRADOR")::contains)) return "EBI";
+    return null;
+  }
+
+  /** Nombre como lo muestra la pantalla de documentos: {@code OFICIO_RETENCION_SB_SEPS} → {@code Oficio retencion sb seps}. */
+  static String nombreDocumento(String tipo) {
+    if (tipo == null) return "";
+    String t = tipo.replace('_', ' ').trim().toLowerCase(Locale.ROOT);
+    return t.isEmpty() ? t : Character.toUpperCase(t.charAt(0)) + t.substring(1);
   }
 
   private static String clave(Integer fojaInicio, Integer fojaFin) {

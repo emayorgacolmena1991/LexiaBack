@@ -228,6 +228,23 @@ public class CoactivaOficio implements Persistable<UUID> {
     this.fechaOficio = fechaOficio;
   }
 
+  /** Ficha completa del alta desde el expediente. Vacíos permitidos; la sucursal solo cambia si viene con valor. */
+  void datosCompletos(
+      String proceso, String coactivado, String provincia, String sucursal, String nroTramite, LocalDate fechaEnvio,
+      String respuestaNumero, LocalDate respuestaFecha, UUID usuario) {
+    this.procesoTexto = recortar(proceso, 120);
+    this.coactivado = recortar(coactivado, 200);
+    this.provincia = recortar(provincia, 80);
+    if (sucursal != null && !sucursal.isBlank()) {
+      this.sucursalTexto = recortar(sucursal, 80);
+    }
+    this.nroTramite = recortar(nroTramite, 80);
+    this.fechaEnvio = fechaEnvio;
+    this.respuestaNumero = recortar(respuestaNumero, 120);
+    this.respuestaFecha = respuestaFecha;
+    tocar(usuario);
+  }
+
   void tocar(UUID usuario) {
     this.editadoEnLexia = true;
     this.actualizadoPor = usuario;

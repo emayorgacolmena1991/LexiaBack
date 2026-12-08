@@ -63,7 +63,7 @@ class CoactivaOficioExcelTest {
     assertNull(CoactivaOficioExcel.tipoDePestana("Hoja1"));
     assertTrue(CoactivaOficioExcel.tipoEsperado("TRANSITO", "ATM"));
     assertFalse(CoactivaOficioExcel.tipoEsperado("LEV", "SB"));
-    assertEquals("0912345678", CoactivaOficioExcel.cedula("912345678"));
+    assertEquals("0999999999", CoactivaOficioExcel.cedula("999999999"));
   }
 
   @Test
@@ -77,9 +77,9 @@ class CoactivaOficioExcelTest {
       fila(sb, 0, fecha, "OFICIOS SUPERINTENDENCIA DE BANCOS");
       fila(sb, 1, fecha, "ITEM", "NRO. OFICIO", "NUMERO DE PROCESO/FECHA PROVIDENCIA", "OBJETIVO DE LA MEDIDA CAUTELAR",
           "SUCURSAL", "PROVINCIA", "NUMERO DE TRAMITE", "FECHA DE OFICIO ", "FECHA DE ENVIO A SB");
-      fila(sb, 2, fecha, 1.0, "0001-2026-MXBM-SB-BANECUADOR B.P.", LocalDate.of(2026, 1, 9), "RETENCION", "PORTOVIEJO", "MANABI", 1239742.0, null, LocalDate.of(2026, 1, 19));
+      fila(sb, 2, fecha, 1.0, "0001-2026-MXBM-SB-BANECUADOR B.P.", LocalDate.of(2026, 1, 9), "RETENCION", "PORTOVIEJO", "MANABI", 1000001.0, null, LocalDate.of(2026, 1, 19));
       fila(sb, 3, fecha, 2.0, "0001-2026-MXBM-SB-BANECUADOR B.P.", LocalDate.of(2026, 1, 13), "RETENCION", "MANTA", "MANABI", 1239750.0, null, LocalDate.of(2026, 1, 19));
-      fila(sb, 4, fecha, 3.0, "0002- 2026-MXBM-SB-BANECUADOR B.P.", "076-2023-00148", "RETENCION", "MANTA", "MANABI", null, null, "11/0226");
+      fila(sb, 4, fecha, 3.0, "0002- 2026-MXBM-SB-BANECUADOR B.P.", "099-2099-00001", "RETENCION", "MANTA", "MANABI", null, null, "11/0226");
       fila(sb, 5, fecha, 4.0, "0003- 2026-MXBM-SB-BANECUADOR B.P.", "22/01/2026 PARTE 1", "RETENCION", "GUAYAQUIL 2", "GUAYAS");
       fila(sb, 6, fecha, 5.0, "0004- 2026-MXBM-SB-BANECUADOR B.P.");
       fila(sb, 7, fecha, 6.0, "OFICIO SIN NUMERO");
@@ -88,17 +88,17 @@ class CoactivaOficioExcelTest {
       fila(emb, 0, fecha, "ITEM", "NRO. OFICIO", "NUMERO DE PROCESO", "COACTIVADO", "CEDULA ", "OBJETIVO DE LA MEDIDA CAUTELAR",
           "MONTO DEL EMBARGO", "ENTIDAD FINANCIERA", "NUMERO DE OFICIO", "NUMERO DE CUENTA", "SUCURSAL", "PROVINCIA",
           "N. DE TRAMITE", "FECHA DE OFICIO ", "FECHA DE ENVIO ", "FUERON TRANSFERIDOS LOS VALORES", "GESTIONES");
-      fila(emb, 1, fecha, 1.0, "0025- 2026-MXBM-EMB-BANECUADOR B.P.", "070-2019-00144", "PERSONA UNO", 912345678.0, "EMBARGO",
-          116.76, "BANCO PICHINCHA", "OJ-01-2026-RPA-1", "9999999901", "PORTOVIEJO", "MANABI", 1268093.0, null,
+      fila(emb, 1, fecha, 1.0, "0025- 2026-MXBM-EMB-BANECUADOR B.P.", "099-2099-00003", "PERSONA UNO", 999999999.0, "EMBARGO",
+          116.76, "BANCO PICHINCHA", "REF-0000-0000-0", "9999999901", "PORTOVIEJO", "MANABI", 1000002.0, null,
           LocalDate.of(2026, 1, 26), "SI", "COBRADO", "ANEXADO");
-      fila(emb, 2, fecha, 2.0, "0025- 2026-MXBM-EMB-BANECUADOR B.P.", "070-2019-00144", "PERSONA UNO", 912345678.0, "EMBARGO",
-          "20.5", "BANCO GUAYAQUIL", null, "123", "PORTOVIEJO", "MANABI", 1268093.0, null, LocalDate.of(2026, 1, 26), "NO");
+      fila(emb, 2, fecha, 2.0, "0025- 2026-MXBM-EMB-BANECUADOR B.P.", "099-2099-00003", "PERSONA UNO", 999999999.0, "EMBARGO",
+          "20.5", "BANCO GUAYAQUIL", null, "123", "PORTOVIEJO", "MANABI", 1000002.0, null, LocalDate.of(2026, 1, 26), "NO");
 
       Sheet lev = wb.createSheet("LEVANTAMIENTO SEPS Y SB");
       fila(lev, 0, fecha, "OFICIOS");
       fila(lev, 1, fecha, "ITEM", "NRO. OFICIO", "NUMERO DE PROCESO/FECHA PROVIDENCIA", "OBJETIVO DE LA MEDIDA CAUTELAR",
           "COACTIVADO", "CEDULA", "SUCURSAL");
-      fila(lev, 2, fecha, 1.0, "0002-2026-MXBM-SB-BANECUADOR B.P.", "068-2023-00107", "LEVANTAMIENTO", "PERSONA DOS", 1311551988.0, "PORTOVIEJO");
+      fila(lev, 2, fecha, 1.0, "0002-2026-MXBM-SB-BANECUADOR B.P.", "099-2099-00002", "LEVANTAMIENTO", "PERSONA DOS", 1000003.0, "PORTOVIEJO");
 
       wb.createSheet("Hoja1");
       wb.write(out);
@@ -115,13 +115,13 @@ class CoactivaOficioExcelTest {
     // 0001 en Portoviejo y en Manta: dos oficios, los dos a revisión.
     assertTrue(sbs.get(0).motivos().get(0).startsWith("Número repetido"));
     assertTrue(sbs.get(1).motivos().get(0).startsWith("Número repetido"));
-    assertEquals("1239742", sbs.get(0).tramite());
+    assertEquals("1000001", sbs.get(0).tramite());
     assertEquals(LocalDate.of(2026, 1, 9), sbs.get(0).fechaProvidencia());
     assertEquals("SB 2026|0001-2026-MXBM-SB-BANECUADOR B.P.|PORTOVIEJO|1", sbs.get(0).clave());
 
     Oficio juicio = sbs.get(2);
     assertEquals("0002-2026-MXBM-SB-BANECUADOR B.P.", juicio.numero().texto());
-    assertEquals(java.util.Set.of("076-2023-00148"), juicio.juicios());
+    assertEquals(java.util.Set.of("099-2099-00001"), juicio.juicios());
     assertNull(juicio.fechaProvidencia());
     assertTrue(juicio.motivos().stream().anyMatch(m -> m.contains("ilegible")));
     // Mismo 0002-SB en la pestaña de levantamientos: repetido y de otro tipo.
@@ -141,7 +141,7 @@ class CoactivaOficioExcelTest {
     assertEquals("COBRADO · ANEXADO", embargo.lineas().get(0).gestion());
     assertEquals(new BigDecimal("20.50"), embargo.lineas().get(1).monto());
     assertEquals(Boolean.FALSE, embargo.lineas().get(1).transferido());
-    assertEquals("0912345678", embargo.cedula());
+    assertEquals("0999999999", embargo.cedula());
     assertEquals("BANCO PICHINCHA", embargo.entidadDestino());
     assertTrue(embargo.motivos().isEmpty());
 
