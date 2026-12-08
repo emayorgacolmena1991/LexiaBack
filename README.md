@@ -102,7 +102,16 @@ winget install --id TheDocumentFoundation.LibreOffice -e
 **Linux (Debian/Ubuntu):**
 
 ```bash
-sudo apt install libreoffice-writer fonts-crosextra-carlito fonts-crosextra-caladea
+sudo bash scripts/despliegue/install-libreoffice-server.sh
+sudo bash scripts/despliegue/patch-lexia-soffice-env.sh /etc/lexia/lexia.env
+sudo systemctl restart tomcat11
+```
+
+Instalación manual equivalente:
+
+```bash
+sudo apt install -y --no-install-recommends libreoffice-writer fonts-crosextra-carlito \
+  fonts-crosextra-caladea fonts-liberation fontconfig
 export LEXIA_SOFFICE_PATH=/usr/bin/soffice
 ```
 
