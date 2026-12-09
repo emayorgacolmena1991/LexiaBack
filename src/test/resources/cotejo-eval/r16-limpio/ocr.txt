@@ -1,0 +1,18 @@
+<expediente_ocr>
+<documento id="d1" tipo="CEDULA" nombre="cedula_solidaria.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: PAREDES LUNA ROSA ELENA
+Fecha de nacimiento: 03/09/1982
+Estado civil: SOLTERA
+Fecha de expedición: 10/05/2023
+Fecha de vencimiento: 10/05/2033
+</documento>
+<documento id="d2" tipo="PAPELETA" nombre="papeleta_solidaria.pdf">
+CERTIFICADO DE VOTACIÓN
+Número de cédula: 1712345675
+Apellidos y nombres: PAREDES LUNA ROSA ELENA
+Fecha de emisión: 2026-10-01
+</documento>
+</expediente_ocr>

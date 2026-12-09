@@ -100,7 +100,7 @@ class IaAnalysisServiceDraftTest {
     ocr.setTipoDocumento("CEDULA");
     ocr.setTextoOcr("Cedula 0912345678");
     when(documentoTextoOcr.findByIdExpedienteOrderByCreatedAtAsc(anyString())).thenReturn(List.of(ocr));
-    when(llm.ejecutar(anyString(), eq("VIV_HIPOTECADA_BIESS"), eq("DAULE"), any()))
+    when(llm.ejecutar(any(), anyString(), eq("VIV_HIPOTECADA_BIESS"), eq("DAULE"), any(), any()))
         .thenReturn(
             new Ejecucion(
                 "biess.v1",
@@ -139,6 +139,6 @@ class IaAnalysisServiceDraftTest {
                     DRAFT, new AnalysisRequestDTO(false, DRAFT.toString())));
 
     assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
-    verify(llm, never()).ejecutar(anyString(), anyString(), any(), any());
+    verify(llm, never()).ejecutar(any(), anyString(), anyString(), any(), any(), any());
   }
 }

@@ -1,0 +1,17 @@
+<expediente_ocr>
+<documento id="d1" tipo="CEDULA" nombre="cedula_comprador.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Fecha de nacimiento: 12/03/1985
+Estado civil: SOLTERA
+Fecha de expedición: 02/02/2024
+Fecha de vencimiento: 02/02/2034
+</documento>
+<documento id="d2" tipo="OTRO" nombre="partida_nacimiento.pdf">
+PARTIDA DE NACIMIENTO
+Inscrita: ARÉVALO TORRES MARÍA LUCÍA, nacida el 12/03/1985.
+Padre: SALAZAR VIVAR CARLOS ALBERTO.
+</documento>
+</expediente_ocr>

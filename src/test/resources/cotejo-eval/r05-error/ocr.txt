@@ -1,0 +1,60 @@
+<expediente_ocr>
+<documento id="d1" tipo="CEDULA" nombre="cedula_comprador.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Fecha de nacimiento: 12/03/1985
+Estado civil: SOLTERA
+Fecha de expedición: 02/02/2024
+Fecha de vencimiento: 02/02/2034
+</documento>
+<documento id="d2" tipo="CEDULA" nombre="cedula_vendedor.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Fecha de nacimiento: 20/07/1978
+Estado civil: SOLTERO
+Fecha de expedición: 10/05/2023
+Fecha de vencimiento: 10/05/2033
+</documento>
+<documento id="d3" tipo="HISTORIA_DOMINIO" nombre="certificado_registro.pdf">
+REGISTRO DE LA PROPIEDAD DEL CANTÓN GUAYAQUIL
+CERTIFICADO DE PRESENTACIÓN
+Fecha de emisión: 2026-11-20
+Clave catastral: 0901010100100100000
+Titular: PAREDES LUNA JORGE ENRIQUE
+Gravámenes: libre de gravámenes.
+</documento>
+<documento id="d4" tipo="ESCRITURA_ANTECEDENTE" nombre="escritura_antecedente.pdf">
+ESCRITURA PÚBLICA DE COMPRAVENTA (antecedente)
+Otorgada el 10/06/2015 ante notario de Guayaquil.
+Vendedor: CARLOS ALBERTO SALAZAR VIVAR
+Comprador: PAREDES LUNA JORGE ENRIQUE
+Inmueble: clave catastral 0901010100100100000, casa de 180 m² de terreno
+Avalúo: USD 48.500,00
+</documento>
+<documento id="d5" tipo="PREDIAL" nombre="predial.pdf">
+IMPUESTO PREDIAL 2026
+Municipio de Guayaquil
+Clave catastral: 0901010100100100999
+Propietario: PAREDES LUNA JORGE ENRIQUE
+Área de terreno: 180 m²
+Avalúo municipal: USD 48.500,00
+Año: 2026
+</documento>
+<documento id="d6" tipo="HISTORIA_DOMINIO" nombre="historia_dominio.pdf">
+HISTORIA DE DOMINIO
+Clave catastral: 0901010100100100000
+10/06/2015: CARLOS ALBERTO SALAZAR VIVAR a PAREDES LUNA JORGE ENRIQUE
+Titular actual: PAREDES LUNA JORGE ENRIQUE
+Estado: vigente, sin fallecimiento inscrito
+</documento>
+<documento id="d7" tipo="PAPELETA" nombre="papeleta.pdf">
+PAPELETA DE VOTACIÓN
+Cédula: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Junta: 0012 Guayaquil
+</documento>
+</expediente_ocr>

@@ -1,0 +1,18 @@
+<expediente_ocr>
+<documento id="d1" tipo="CEDULA" nombre="cedula_castro.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: CASTRO VERA ANA LUCÍA
+Fecha de nacimiento: 05/05/1980
+Estado civil: SOLTERA
+Fecha de expedición: 02/02/2024
+Fecha de vencimiento: 02/02/2034
+</documento>
+<documento id="d2" tipo="OTRO" nombre="minuta_borrador.pdf">
+MINUTA DE COMPRAVENTA (borrador)
+Vendedor: PAREDES LUNA JORGE ENRIQUE.
+Comparece por el vendedor: CASTRO VERA ANA LUCÍA.
+No se adjunta poder. La compareciente ofrece ratificar la venta posteriormente.
+</documento>
+</expediente_ocr>

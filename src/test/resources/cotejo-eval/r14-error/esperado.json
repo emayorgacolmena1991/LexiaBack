@@ -1,0 +1,8 @@
+{
+  "producto": "SUSTITUCION_HIPOTECA",
+  "canton": "Guayaquil",
+  "estado": "WITH_OBSERVATIONS",
+  "reglas": [
+    "R14"
+  ]
+}

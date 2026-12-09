@@ -1,0 +1,7 @@
+{
+  "producto": "VIV_TERMINADA_IND",
+  "canton": "Guayaquil",
+  "estado": "WITH_OBSERVATIONS",
+  "reglas": ["R11"],
+  "condiciones": ["COMPARECE_CON_PODER"]
+}

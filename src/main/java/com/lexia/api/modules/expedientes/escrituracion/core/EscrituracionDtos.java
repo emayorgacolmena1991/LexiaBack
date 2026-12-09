@@ -69,16 +69,35 @@ public final class EscrituracionDtos {
       Instant createdAt,
       UUID documentoId,
       List<DocumentoRelacionadoItem> documentosRelacionados,
-      String tipoDocumentoFaltante) {
+      String tipoDocumentoFaltante,
+      String regla,
+      String evidencia,
+      boolean requiereRevision) {
 
     public ObservacionCotejoItem {
       documentosRelacionados = documentosRelacionados == null ? List.of() : documentosRelacionados;
     }
 
+    public ObservacionCotejoItem(
+        UUID id,
+        String code,
+        String severidad,
+        String mensaje,
+        String estado,
+        Instant createdAt,
+        UUID documentoId,
+        List<DocumentoRelacionadoItem> documentosRelacionados,
+        String tipoDocumentoFaltante) {
+      this(
+          id, code, severidad, mensaje, estado, createdAt, documentoId, documentosRelacionados,
+          tipoDocumentoFaltante, null, null, false);
+    }
+
     /** Misma observación con los nombres de sus documentos relacionados. */
     public ObservacionCotejoItem conRelacionados(List<DocumentoRelacionadoItem> relacionados) {
       return new ObservacionCotejoItem(
-          id, code, severidad, mensaje, estado, createdAt, documentoId, relacionados, tipoDocumentoFaltante);
+          id, code, severidad, mensaje, estado, createdAt, documentoId, relacionados,
+          tipoDocumentoFaltante, regla, evidencia, requiereRevision);
     }
   }
 

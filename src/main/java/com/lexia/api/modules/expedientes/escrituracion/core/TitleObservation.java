@@ -44,6 +44,25 @@ public class TitleObservation {
   @Column(name = "tipo_documento_faltante", length = 64)
   private String tipoDocumentoFaltante;
 
+  /** Regla del cotejo (R01–R17 u OTRA). */
+  @Column(length = 16)
+  private String regla;
+
+  /** Cita literal del OCR que respalda la observación (≤ 200 caracteres). */
+  @Column(length = 200)
+  private String evidencia;
+
+  @Column(precision = 4, scale = 3)
+  private java.math.BigDecimal confianza;
+
+  /** La evidencia no aparece en el OCR del documento: se muestra para revisión humana. */
+  @Column(name = "requiere_revision", nullable = false)
+  private boolean requiereRevision;
+
+  /** Fase 9: el abogado la resolvió diciendo que la IA se equivocó (dato para cotejo-eval). */
+  @Column(name = "marcada_incorrecta", nullable = false)
+  private boolean marcadaIncorrecta;
+
   public static TitleObservation create(UUID tenantId, UUID titleStudyId, String detail) {
     return create(tenantId, titleStudyId, detail, null);
   }
@@ -74,6 +93,38 @@ public class TitleObservation {
     obs.createdAt = Instant.now();
     obs.legalDocumentId = legalDocumentId;
     return obs;
+  }
+
+  /** Datos del cotejo (fase 3). Confianza fuera de 0–1 se guarda nula. */
+  public TitleObservation conCotejo(String regla, String evidencia, Double confianza, boolean revisar) {
+    this.regla = regla == null || regla.isBlank() ? null : regla.trim();
+    this.evidencia = evidencia == null || evidencia.isBlank() ? null : recortar(evidencia.trim(), 200);
+    this.confianza =
+        confianza == null || confianza < 0 || confianza > 1
+            ? null
+            : java.math.BigDecimal.valueOf(confianza).setScale(3, java.math.RoundingMode.HALF_UP);
+    this.requiereRevision = revisar;
+    return this;
+  }
+
+  private static String recortar(String texto, int max) {
+    return texto.length() <= max ? texto : texto.substring(0, max);
+  }
+
+  public String getRegla() {
+    return regla;
+  }
+
+  public String getEvidencia() {
+    return evidencia;
+  }
+
+  public java.math.BigDecimal getConfianza() {
+    return confianza;
+  }
+
+  public boolean isRequiereRevision() {
+    return requiereRevision;
   }
 
   public UUID getLegalDocumentId() {
@@ -112,5 +163,14 @@ public class TitleObservation {
 
   public void resolve() {
     this.status = "RESOLVED";
+  }
+
+  /** Marca la observación como incorrecta; el estado queda en RESOLVED. */
+  public void marcarIncorrecta() {
+    this.marcadaIncorrecta = true;
+  }
+
+  public boolean isMarcadaIncorrecta() {
+    return marcadaIncorrecta;
   }
 }

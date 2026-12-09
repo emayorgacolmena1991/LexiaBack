@@ -376,12 +376,21 @@ public class PlatformTenantService {
           tenantBinder.bind(savedTenant.getId());
           ProvisionResult result = completeProvisionAppLayer(savedTenant, request, kind, timezone);
           tenants.flush();
-          jdbc.queryForObject("SELECT app.seed_tenant_masters(?)", Integer.class, savedTenant.getId());
+          sembrarMaestros(jdbc, savedTenant.getId());
           coactivaPlantillaSeeder.sembrar(savedTenant.getId());
           // Etapas del estatus del proceso (V117); la función ignora lo que no es bufete.
           jdbc.queryForObject("SELECT app.seed_estatus_etapas(?)", Integer.class, savedTenant.getId());
           return result;
         });
+  }
+
+  /**
+   * Catálogos maestros y reglas de cotejo inactivas (V137) del tenant nuevo, en la transacción del
+   * alta: si una falla, no queda tenant a medias.
+   */
+  static void sembrarMaestros(JdbcTemplate jdbc, UUID tenantId) {
+    jdbc.queryForObject("SELECT app.seed_tenant_masters(?)", Integer.class, tenantId);
+    jdbc.queryForObject("SELECT app.seed_regla_cotejo(?)", Integer.class, tenantId);
   }
 
   private Tenant persistControlTenantShell(

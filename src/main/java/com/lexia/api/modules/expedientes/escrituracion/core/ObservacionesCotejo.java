@@ -118,7 +118,8 @@ public final class ObservacionesCotejo {
         List<UUID> otros = relacionados.stream().filter(id -> !id.equals(destino)).toList();
         repo.save(
             TitleObservation.create(
-                tenantId, studyId, formato(entrada), destino, otros, destino == null ? faltante : null));
+                    tenantId, studyId, formato(entrada), destino, otros, destino == null ? faltante : null)
+                .conCotejo(entrada.regla(), entrada.evidencia(), entrada.confianza(), entrada.revisar()));
       }
     }
     if (descartados > 0) {
@@ -166,7 +167,9 @@ public final class ObservacionesCotejo {
       if (!enLista.add(key) || abiertas.containsKey(key) || resueltas.contains(key)) {
         continue;
       }
-      repo.save(TitleObservation.create(tenantId, studyId, formato(entrada)));
+      repo.save(
+          TitleObservation.create(tenantId, studyId, formato(entrada))
+              .conCotejo(entrada.regla(), entrada.evidencia(), entrada.confianza(), entrada.revisar()));
     }
     for (Map.Entry<String, List<TitleObservation>> abierta : abiertas.entrySet()) {
       if (!enLista.contains(abierta.getKey())) {
@@ -264,10 +267,13 @@ public final class ObservacionesCotejo {
         row.getDocumentosRelacionados().stream()
             .map(id -> new DocumentoRelacionadoItem(id, null))
             .toList(),
-        row.getTipoDocumentoFaltante());
+        row.getTipoDocumentoFaltante(),
+        row.getRegla(),
+        row.getEvidencia(),
+        row.isRequiereRevision());
   }
 
-  private static Parsed parse(String detail) {
+  public static Parsed parse(String detail) {
     String raw = detail == null ? "" : detail.trim();
     Matcher matcher = DETALLE.matcher(raw);
     if (matcher.matches()) {
@@ -318,7 +324,23 @@ public final class ObservacionesCotejo {
       String mensaje,
       String documentoId,
       List<String> documentosRelacionados,
-      String tipoDocumentoFaltante) {
+      String tipoDocumentoFaltante,
+      String regla,
+      String evidencia,
+      Double confianza,
+      boolean revisar) {
+
+    public Entrada(
+        String code,
+        String severidad,
+        String mensaje,
+        String documentoId,
+        List<String> documentosRelacionados,
+        String tipoDocumentoFaltante) {
+      this(
+          code, severidad, mensaje, documentoId, documentosRelacionados, tipoDocumentoFaltante,
+          null, null, null, false);
+    }
 
     public Entrada(String code, String severidad, String mensaje) {
       this(code, severidad, mensaje, null, List.of(), null);
@@ -329,5 +351,5 @@ public final class ObservacionesCotejo {
     }
   }
 
-  private record Parsed(String code, String severidad, String mensaje) {}
+  public record Parsed(String code, String severidad, String mensaje) {}
 }

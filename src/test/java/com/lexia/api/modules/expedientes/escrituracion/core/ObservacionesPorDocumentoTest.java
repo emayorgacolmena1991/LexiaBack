@@ -406,10 +406,10 @@ class ObservacionesPorDocumentoTest {
     DocumentoTextoOcrRepository ocr = mock(DocumentoTextoOcrRepository.class);
     when(ocr.findByIdExpedienteOrderByCreatedAtAsc(CASO.toString())).thenReturn(List.of(fila));
     ExpedienteCompletoLlmService llm = mock(ExpedienteCompletoLlmService.class);
-    when(llm.ejecutar(any(), any(), any(), any()))
+    when(llm.ejecutar(any(), any(), any(), any(), any(), any()))
         .thenAnswer(
             llamada -> {
-              enviado.append(llamada.<String>getArgument(0));
+              enviado.append(llamada.<String>getArgument(1));
               return new Ejecucion(
                   "biess.v1",
                   ExtraccionExpedienteCompleto.ok(

@@ -1,0 +1,20 @@
+<expediente_ocr>
+<documento id="d1" tipo="CEDULA" nombre="cedula_comprador.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Fecha de nacimiento: 12/03/1985
+Estado civil: SOLTERA
+Fecha de expedición: 02/02/2024
+Fecha de vencimiento: 02/02/2034
+</documento>
+<documento id="d2" tipo="HISTORIA_DOMINIO" nombre="certificado_registro.pdf">
+REGISTRO DE LA PROPIEDAD DEL CANTÓN GUAYAQUIL
+CERTIFICADO DE PRESENTACIÓN
+Fecha de emisión: 2026-11-20
+Clave catastral: 0901010100100100000
+Titular: PAREDES LUNA JORGE ENRIQUE
+Gravámenes: libre de gravámenes.
+</documento>
+</expediente_ocr>

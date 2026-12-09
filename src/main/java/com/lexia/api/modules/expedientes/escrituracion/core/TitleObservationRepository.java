@@ -15,6 +15,8 @@ public interface TitleObservationRepository extends JpaRepository<TitleObservati
   List<TitleObservation> findByTitleStudyIdAndTenantIdOrderByCreatedAtAsc(
       UUID titleStudyId, UUID tenantId);
 
+  List<TitleObservation> findByTenantIdAndStatusOrderByCreatedAtAsc(UUID tenantId, String status);
+
   void deleteByTitleStudyIdAndTenantId(UUID titleStudyId, UUID tenantId);
 
   /** Estudios con al menos una observación no resuelta (mismo criterio que pendientes()). */

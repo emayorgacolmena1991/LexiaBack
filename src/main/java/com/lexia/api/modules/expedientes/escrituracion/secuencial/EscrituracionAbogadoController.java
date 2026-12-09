@@ -172,8 +172,15 @@ public class EscrituracionAbogadoController {
 
   @PostMapping("/expedientes/{id}/escrituracion/observaciones/{observacionId}/resolver")
   public RegularizacionResponse resolverObservacion(
-      @PathVariable UUID id, @PathVariable UUID observacionId) {
-    return regularizacion.resolverObservacion(id, observacionId);
+      @PathVariable UUID id,
+      @PathVariable UUID observacionId,
+      @RequestParam(name = "marcadaIncorrecta", defaultValue = "false") boolean marcadaIncorrecta) {
+    return regularizacion.resolverObservacion(id, observacionId, marcadaIncorrecta);
+  }
+
+  @GetMapping("/escrituracion/observaciones/resueltas/export")
+  public List<RegularizacionEscrituracionService.ObservacionResueltaExport> exportarResueltas() {
+    return regularizacion.exportarResueltas();
   }
 
   @PatchMapping({

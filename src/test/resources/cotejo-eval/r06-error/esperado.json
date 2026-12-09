@@ -1,0 +1,8 @@
+{
+  "producto": "VIV_HIPOTECADA_BIESS",
+  "canton": "Guayaquil",
+  "estado": "WITH_OBSERVATIONS",
+  "reglas": [
+    "R06"
+  ]
+}

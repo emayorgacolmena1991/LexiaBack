@@ -1,0 +1,17 @@
+<expediente_ocr>
+<documento id="d1" tipo="FICHA_CATASTRAL" nombre="ficha_catastral.pdf">
+FICHA CATASTRAL 2026 - MUNICIPIO DE GUAYAQUIL
+Clave catastral: 0901010100100100000
+Zona: URBANA
+Área de terreno: 4800 m2
+Propietario: PAREDES LUNA JORGE ENRIQUE
+</documento>
+<documento id="d2" tipo="HISTORIA_DOMINIO" nombre="certificado_registro.pdf">
+REGISTRO DE LA PROPIEDAD DEL CANTÓN GUAYAQUIL
+CERTIFICADO DE PRESENTACIÓN
+Fecha de emisión: 2026-11-20
+Clave catastral: 0901010100100100000
+Titular: PAREDES LUNA JORGE ENRIQUE
+Gravámenes: libre de gravámenes.
+</documento>
+</expediente_ocr>

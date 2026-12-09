@@ -97,6 +97,14 @@ public class IaAnalysisService {
     this.requisitosService = requisitosService;
   }
 
+  /** Setter: controles deterministas (reglas JAVA/MIXTA) tras el cotejo; null en tests sin Spring. */
+  private com.lexia.api.modules.ia.llm.ControlesCotejoJava controlesJava;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setControlesJava(com.lexia.api.modules.ia.llm.ControlesCotejoJava controlesJava) {
+    this.controlesJava = controlesJava;
+  }
+
   public IaAnalysisService(
       LegalCaseRepository legalCases,
       ExpedienteBorradorStore borradores,
@@ -207,8 +215,11 @@ public class IaAnalysisService {
     List<TipoPermitidoDTO> tiposProducto = observacionesPorDocumento.tiposDelProducto(expedienteId.toString());
     ocrText = ocrText + contextoTipos(tiposProducto);
     String contextoExpediente =
-        buildContextoExpediente(tenantId, expedienteId, legalCase != null, productCode, canton);
-    Ejecucion ejecucion = llm.ejecutar(ocrText, productCode, canton, contextoExpediente);
+        buildContextoExpediente(
+            tenantId, expedienteId, legalCase != null, borrador, productCode, canton);
+    java.util.Set<String> condiciones = condicionesDelCaso(tenantId, expedienteId, legalCase != null);
+    Ejecucion ejecucion =
+        llm.ejecutar(tenantId, ocrText, productCode, canton, contextoExpediente, condiciones);
     ExtraccionExpedienteCompleto ext = ejecucion.extraccion();
     if (ext == null || ext.payload() == null || "ERROR".equals(ext.estado())) {
       throw new ApiException(
@@ -226,7 +237,20 @@ public class IaAnalysisService {
         legalCase == null
             ? documentos.proyectar(extraidosLlm, cabeceras)
             : documentos.guardar(tenantId, expedienteId, extraidosLlm, cabeceras);
-    Dictamen dictamen = ext.payload().dictamen();
+    // Fase 3: evidencia que no está en el OCR de su documento se guarda marcada para revisión.
+    Dictamen dictamen = EvidenciaCotejo.verificar(ext.payload().dictamen(), ocrText, tenantId);
+    if (controlesJava != null) {
+      var javaObs =
+          controlesJava.evaluar(
+              tenantId, productCode, canton, condiciones, ext.payload().documentosExtraidos());
+      if (!javaObs.isEmpty()) {
+        List<com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Observacion> merged =
+            new java.util.ArrayList<>(dictamen.observaciones());
+        merged.addAll(javaObs);
+        String estado = "APPROVED".equals(dictamen.estado()) ? "WITH_OBSERVATIONS" : dictamen.estado();
+        dictamen = new Dictamen(estado, dictamen.resumen(), merged, dictamen.validaciones());
+      }
+    }
     if (!pendientesPrevias.isEmpty()) {
       dictamen = fusionarDictamenRegularizacion(pendientesPrevias, dictamen);
     }
@@ -421,7 +445,11 @@ public class IaAnalysisService {
                 item.mensaje(),
                 item.documentoId(),
                 item.documentosRelacionados(),
-                item.tipoDocumentoFaltante()));
+                item.tipoDocumentoFaltante(),
+                item.regla(),
+                item.evidencia(),
+                item.confianza(),
+                item.revisar()));
       }
     }
     Set<String> tipos = new LinkedHashSet<>();
@@ -841,15 +869,30 @@ public class IaAnalysisService {
     return null;
   }
 
-  private String buildContextoExpediente(
-      UUID tenantId, UUID expedienteId, boolean persistido, String productCode, String canton) {
+  /** Condiciones confirmadas del caso persistido; el borrador no tiene (no hay expedienteId). */
+  private java.util.Set<String> condicionesDelCaso(UUID tenantId, UUID expedienteId, boolean persistido) {
     if (!persistido || requisitosService == null) {
+      return java.util.Set.of();
+    }
+    return requisitosService.condicionesConfirmadas(tenantId, expedienteId);
+  }
+
+  private String buildContextoExpediente(
+      UUID tenantId,
+      UUID expedienteId,
+      boolean persistido,
+      ExpedienteBorrador borrador,
+      String productCode,
+      String canton) {
+    if (requisitosService == null) {
       return "";
     }
     try {
       StringBuilder sb = new StringBuilder();
+      // Borrador: sin expedienteId, así no se leen condiciones de otro registro.
       var resolucion =
-          requisitosService.resolverExpediente(tenantId, expedienteId, productCode, canton);
+          requisitosService.resolverExpediente(
+              tenantId, persistido ? expedienteId : null, productCode, canton);
       var reqs = resolucion.requisitos();
       if (!reqs.isEmpty()) {
         sb.append("REQUISITOS APLICABLES:\n");
@@ -857,31 +900,67 @@ public class IaAnalysisService {
           if (!r.obligatorio()) continue;
           sb.append("- ").append(r.tipo());
           if (r.esencial()) sb.append(" [ESENCIAL]");
+          if (r.maxValidityDays() > 0) {
+            sb.append(" (vigencia ").append(r.maxValidityDays()).append(" días)");
+          }
           if (StringUtils.hasText(r.descripcion())) sb.append(": ").append(r.descripcion());
           sb.append("\n");
         }
       }
-      var compSvc = comparecientes != null ? comparecientes.getIfAvailable() : null;
-      if (compSvc != null) {
-        List<com.lexia.api.modules.expedientes.comparecientes.Compareciente> filas =
-            compSvc.filas(tenantId, expedienteId);
-        if (!filas.isEmpty()) {
-          sb.append("COMPARECIENTES:\n");
-          for (var c : filas) {
-            sb.append("- ").append(c.getNombres());
-            if (StringUtils.hasText(c.getIdentificacion())) {
-              sb.append(" (").append(c.getIdentificacion()).append(")");
-            }
-            if (c.getParte() != null) sb.append(" parte=").append(c.getParte());
-            if (c.getRol() != null) sb.append(" rol=").append(c.getRol());
-            sb.append("\n");
-          }
-        }
+      List<String> filas =
+          persistido ? comparecientesDeExpediente(tenantId, expedienteId) : comparecientesDeBorrador(borrador);
+      if (!filas.isEmpty()) {
+        sb.append("COMPARECIENTES:\n");
+        filas.forEach(f -> sb.append(f).append("\n"));
       }
       return sb.toString().trim();
     } catch (Exception e) {
       LOG.warn("buildContextoExpediente: {}", e.getMessage());
       return "";
+    }
+  }
+
+  private List<String> comparecientesDeExpediente(UUID tenantId, UUID expedienteId) {
+    var compSvc = comparecientes != null ? comparecientes.getIfAvailable() : null;
+    if (compSvc == null) {
+      return List.of();
+    }
+    List<String> out = new ArrayList<>();
+    for (var c : compSvc.filas(tenantId, expedienteId)) {
+      StringBuilder fila = new StringBuilder("- ").append(c.getNombres());
+      if (StringUtils.hasText(c.getIdentificacion())) {
+        fila.append(" (").append(c.getIdentificacion()).append(")");
+      }
+      if (c.getParte() != null) fila.append(" parte=").append(c.getParte());
+      if (c.getRol() != null) fila.append(" rol=").append(c.getRol());
+      out.add(fila.toString());
+    }
+    return out;
+  }
+
+  /** Partes del último estudio guardado en el borrador; vacío si aún no hubo análisis. */
+  private List<String> comparecientesDeBorrador(ExpedienteBorrador borrador) {
+    if (borrador == null || !StringUtils.hasText(borrador.getDatosExtraidos())) {
+      return List.of();
+    }
+    try {
+      var previo =
+          objectMapper.readValue(borrador.getDatosExtraidos(), ProcesarExpedienteCompletoResult.class);
+      var datos = previo.datosExtraidos();
+      if (datos == null) {
+        return List.of();
+      }
+      List<String> out = new ArrayList<>();
+      for (var p : datos.compradores()) {
+        out.add("- " + p.nombres() + (p.cedula() == null ? "" : " (" + p.cedula() + ")") + " parte=COMPRADOR");
+      }
+      for (var p : datos.vendedores()) {
+        out.add("- " + p.nombres() + (p.cedula() == null ? "" : " (" + p.cedula() + ")") + " parte=VENDEDOR");
+      }
+      return out;
+    } catch (JsonProcessingException e) {
+      LOG.warn("contexto borrador id={} estudio previo ilegible", borrador.getId());
+      return List.of();
     }
   }
 }
