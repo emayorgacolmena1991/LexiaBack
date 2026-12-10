@@ -799,7 +799,6 @@ public class CoactivaMatrizService {
             .stream()
             .filter(a -> a.getUecNombre() != null)
             .collect(Collectors.toMap(CoactivaActa::getId, CoactivaActa::getUecNombre));
-    String bufete = tenants.findById(tenantId).map(Tenant::getName).orElse(null);
     Map<UUID, Map<String, Object>> datosIa = datosIaVigentes(tenantId, ids);
     Map<UUID, CoactivaOficioInforme.Columnas> oficiosPorExp = oficiosInforme.columnas(tenantId, ids, fin);
     Map<UUID, String> saePorId =
@@ -841,7 +840,8 @@ public class CoactivaMatrizService {
       if (oficiosExp != null) {
         columnasIa.addAll(oficiosExp.sugeridas()); // vínculo sugerido, sin confirmar: amarillo
       }
-      String sae = e.getSaeUserId() != null && saePorId.containsKey(e.getSaeUserId()) ? saePorId.get(e.getSaeUserId()) : bufete;
+      // Abogado asignado al expediente; vacío si no tiene (nunca el nombre del tenant).
+      String sae = e.getSaeUserId() != null ? saePorId.get(e.getSaeUserId()) : null;
 
       filas.add(
           new Fila(
