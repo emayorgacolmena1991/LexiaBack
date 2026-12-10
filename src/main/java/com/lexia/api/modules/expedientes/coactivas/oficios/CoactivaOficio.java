@@ -217,6 +217,15 @@ public class CoactivaOficio implements Persistable<UUID> {
     tocar(usuario);
   }
 
+  /** Corrige el número del oficio, sin cambiar su tipo. Lo pide la edición cuando la abogada cambia el número. */
+  void cambiarNumero(CoactivaOficioNumero n, String literal, UUID usuario) {
+    this.anio = n.anio();
+    this.secuencial = n.secuencial();
+    this.numero = recortar(literal.trim(), 160);
+    this.numeroNormalizado = recortar(CoactivaOficioNumero.normalizar(this.numero), 160);
+    tocar(usuario);
+  }
+
   void datosNuevos(
       String oficinaCodigo, String sucursal, String objetivo, String entidadDestino, LocalDate fechaProvidencia,
       LocalDate fechaOficio) {

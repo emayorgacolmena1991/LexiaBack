@@ -151,7 +151,7 @@ public class CoactivaOficioDetectadoService {
     oficios.save(oficio);
     vinculos.save(
         CoactivaOficioExpediente.vinculado(
-            tenantId, oficio.getId(), expedienteId, CoactivaOficioExpediente.VINCULADO, principal.userId()));
+            tenantId, oficio.getId(), expedienteId, CoactivaOficioExpediente.MANUAL, principal.userId()));
     return new Registrado(oficio.getId(), numero);
   }
 

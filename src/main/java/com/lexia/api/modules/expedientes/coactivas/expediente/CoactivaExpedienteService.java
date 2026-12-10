@@ -1215,7 +1215,7 @@ public class CoactivaExpedienteService {
     return CoactivaEtapa.parse(etapa).map(CoactivaEtapa::label).orElse(etapa);
   }
 
-  static String tipoIdentificacionDe(String identificacion) {
+  public static String tipoIdentificacionDe(String identificacion) {
     String digits = CoactivaTexto.soloDigitos(identificacion);
     if (digits.length() == 13 && digits.equals(identificacion)) {
       return "RUC";

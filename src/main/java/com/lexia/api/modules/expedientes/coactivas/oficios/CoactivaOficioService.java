@@ -18,6 +18,7 @@ import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.Ed
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.JuicioItem;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.LineaItem;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.LineaNueva;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.EditarOficioCompleto;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.NuevoOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.OficioItem;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.RegistrarOficio;
@@ -436,20 +437,76 @@ public class CoactivaOficioService {
         body.respuestaNumero(), body.respuestaFecha(), principal.userId());
     oficios.save(oficio);
     if (body.lineas() != null) {
-      List<CoactivaOficioEmbargo> nuevas = new ArrayList<>();
-      int orden = 1;
-      for (LineaNueva l : body.lineas()) {
-        if (l == null || (l.monto() == null && blank(l.entidadFinanciera()) && blank(l.oficioBanco()) && blank(l.cuentas())
-            && blank(l.nroTramite()) && l.fechaEnvio() == null && l.transferido() == null && blank(l.gestion()))) {
-          continue;
-        }
-        nuevas.add(CoactivaOficioEmbargo.nueva(
-            tenantId, oficio.getId(), orden++, l.monto(), l.entidadFinanciera(), l.oficioBanco(), l.cuentas(),
-            l.nroTramite(), l.fechaEnvio(), l.transferido(), l.gestion()));
-      }
-      lineas.saveAll(nuevas);
+      guardarLineas(tenantId, oficio.getId(), body.lineas());
     }
     return items(tenantId, List.of(oficio)).get(0);
+  }
+
+  /**
+   * Edita un oficio ya registrado desde el expediente. El tipo no cambia. El número solo se corrige si viene uno
+   * distinto (con las mismas validaciones del alta). Las líneas, si vienen, reemplazan a las anteriores.
+   */
+  @Transactional
+  public OficioItem editarCompleto(UUID id, EditarOficioCompleto body) {
+    authorization.requirePermission(CoactivaPermisos.ESCRIBIR);
+    if (body == null) {
+      throw ApiException.badRequest("Faltan los datos del oficio.");
+    }
+    AuthPrincipal principal = AuthContext.require();
+    UUID tenantId = principal.tenantId();
+    CoactivaOficio oficio = exigir(tenantId, id);
+    String nuevo = blank(body.numeroManual()) ? null : body.numeroManual().trim();
+    if (nuevo != null && !CoactivaOficioNumero.normalizar(nuevo).equals(oficio.getNumeroNormalizado())) {
+      CoactivaOficioNumero n =
+          CoactivaOficioNumero.leer(nuevo)
+              .orElseThrow(() -> ApiException.badRequest("El número debe tener la forma NNNN-AAAA-SIGLAS-TIPO-ENTIDAD."));
+      if (!oficio.getTipo().equals(n.tipo())) {
+        throw ApiException.badRequest("El número no corresponde al tipo " + oficio.getTipo() + ".");
+      }
+      boolean mismoLugar = Integer.valueOf(n.anio()).equals(oficio.getAnio()) && Integer.valueOf(n.secuencial()).equals(oficio.getSecuencial());
+      if ((!mismoLugar && oficios.existsByTenantIdAndTipoAndAnioAndSecuencialAndOrigenNotAndDeletedAtIsNull(
+              tenantId, oficio.getTipo(), n.anio(), n.secuencial(), CoactivaOficio.IMPORTADO))
+          || oficios.existsByTenantIdAndNumeroNormalizadoAndDeletedAtIsNull(tenantId, CoactivaOficioNumero.normalizar(nuevo))) {
+        throw ApiException.conflict("Ya existe un oficio con el número " + nuevo + ".");
+      }
+      oficio.cambiarNumero(n, nuevo, principal.userId());
+    }
+    String oficina = null;
+    String nombreOficina = null;
+    if (!blank(body.oficinaCodigo())) {
+      oficina = body.oficinaCodigo().trim().toUpperCase(Locale.ROOT);
+      var encontrada = oficinas.findByTenantIdAndCodigo(tenantId, oficina);
+      if (encontrada.isEmpty()) {
+        throw ApiException.badRequest("La oficina " + oficina + " no existe.");
+      }
+      nombreOficina = encontrada.get().getNombre();
+    }
+    oficio.datosNuevos(oficina, nombreOficina, body.objetivo(), body.entidadDestino(), body.fechaProvidencia(), body.fechaOficio());
+    oficio.datosCompletos(
+        body.proceso(), body.coactivado(), body.provincia(), body.sucursal(), body.nroTramite(), body.fechaEnvio(),
+        body.respuestaNumero(), body.respuestaFecha(), principal.userId());
+    oficios.save(oficio);
+    if (body.lineas() != null) {
+      lineas.deleteByTenantIdAndOficioId(tenantId, id);
+      guardarLineas(tenantId, id, body.lineas());
+    }
+    return items(tenantId, List.of(oficio)).get(0);
+  }
+
+  /** Guarda las líneas de embargo que tengan algún dato; las vacías se descartan. */
+  private void guardarLineas(UUID tenantId, UUID oficioId, List<LineaNueva> entrada) {
+    List<CoactivaOficioEmbargo> nuevas = new ArrayList<>();
+    int orden = 1;
+    for (LineaNueva l : entrada) {
+      if (l == null || (l.monto() == null && blank(l.entidadFinanciera()) && blank(l.oficioBanco()) && blank(l.cuentas())
+          && blank(l.nroTramite()) && l.fechaEnvio() == null && l.transferido() == null && blank(l.gestion()))) {
+        continue;
+      }
+      nuevas.add(CoactivaOficioEmbargo.nueva(
+          tenantId, oficioId, orden++, l.monto(), l.entidadFinanciera(), l.oficioBanco(), l.cuentas(),
+          l.nroTramite(), l.fechaEnvio(), l.transferido(), l.gestion()));
+    }
+    lineas.saveAll(nuevas);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -495,7 +552,7 @@ public class CoactivaOficioService {
               o.getSucursalTexto(), o.getOficinaCodigo(), o.getProvincia(), o.getObjetivo(), o.getEntidadDestino(),
               o.getProcesoTexto(), o.getFechaProvidencia(), o.getParte(), o.getCoactivado(), o.getFechaOficio(),
               o.getFechaEnvio(), o.getNroTramite(), o.getRespuestaNumero(), o.getRespuestaFecha(), o.isRevision(),
-              o.motivos(), o.isEditadoEnLexia(), o.getActualizadoAt(), juicios, ls));
+              o.motivos(), o.isEditadoEnLexia(), o.getActualizadoAt(), juicios, ls, o.getFojaInicio(), o.getFojaFin()));
     }
     return items;
   }

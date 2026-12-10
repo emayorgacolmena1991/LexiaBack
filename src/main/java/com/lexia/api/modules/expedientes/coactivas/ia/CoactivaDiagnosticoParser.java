@@ -82,6 +82,8 @@ public final class CoactivaDiagnosticoParser {
          "nombre_deudor_principal_2": null, "cedula_deudor_principal_2": null,
          "nombre_garante_solidario_1": null, "cedula_garante_solidario_1": null,
          "nombre_garante_solidario_2": null, "cedula_garante_solidario_2": null,
+         "nombre_codeudor_1": null, "cedula_codeudor_1": null,
+         "nombre_codeudor_2": null, "cedula_codeudor_2": null,
          "monto_deuda_total": null, "monto_credito_original": null,
          "monto_retencion": null, "monto_retencion_1": null, "monto_retencion_2": null,
          "monto_embargo_1": null, "monto_embargo_2": null, "monto_embargo_3": null,

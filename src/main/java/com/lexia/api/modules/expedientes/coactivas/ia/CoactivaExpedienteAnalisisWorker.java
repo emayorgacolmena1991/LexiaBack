@@ -10,6 +10,8 @@ import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaTareaSugerida;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaTareaSugeridaRepository;
+import com.lexia.api.modules.expedientes.coactivas.CoactivaTexto;
+import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteService;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipante;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaPlantillaDataMapper;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
@@ -592,6 +594,7 @@ public class CoactivaExpedienteAnalisisWorker {
                         diag.etapaNormalizada() != null ? diag.etapaNormalizada() : fusion.etapa(),
                         previo == null ? null : previo.id()));
             poblarTareas(tenantId, archivo.getExpedienteId(), guardado.getId(), fusion.json());
+            sincronizarPersonas(tenantId, archivo.getExpedienteId(), diag.datosExtraidos());
           }
           archivo.registrarResultadoIa(
               CoactivaArchivo.IA_APROBADO, null, diag.porcentajeCompletitud(), checklist(diag.documentos()));
@@ -799,6 +802,39 @@ public class CoactivaExpedienteAnalisisWorker {
       }
     }
     return n;
+  }
+
+  /** Codeudores y garantes solidarios que la IA lee en el análisis: se dan de alta si aún no existen. */
+  private void sincronizarPersonas(UUID tenantId, UUID expedienteId, Map<String, Object> datos) {
+    if (datos == null) {
+      return;
+    }
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.CODEUDOR, "codeudor");
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.GARANTE, "garante_solidario");
+  }
+
+  private void sincronizarRol(UUID tenantId, UUID expedienteId, Map<String, Object> datos, String rol, String clave) {
+    for (int i = 1; i <= 2; i++) {
+      Object valor = datos.get("nombre_" + clave + "_" + i);
+      String nombre = valor == null ? null : CoactivaTexto.sanitizarDeudor(valor.toString());
+      if (nombre == null || nombre.isBlank()) {
+        continue;
+      }
+      int orden = i;
+      boolean existe =
+          participantes.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, expedienteId).stream()
+              .anyMatch(p -> rol.equals(p.getRol()) && p.getOrden() == orden);
+      if (existe) {
+        continue;
+      }
+      CoactivaParticipante persona = CoactivaParticipante.create(tenantId, expedienteId, rol, i, nombre, "IA");
+      Object cedula = datos.get("cedula_" + clave + "_" + i);
+      String identificacion = cedula == null ? null : CoactivaTexto.normalizarIdentificacion(cedula.toString());
+      if (identificacion != null) {
+        persona.setIdentificacion(identificacion, CoactivaExpedienteService.tipoIdentificacionDe(identificacion));
+      }
+      participantes.save(persona);
+    }
   }
 
   private static String textoConHistorial(String ocr, Previo previo) {

@@ -1,9 +1,11 @@
 package com.lexia.api.modules.expedientes.coactivas.oficios;
 
+import com.lexia.api.common.api.Descargas;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.CrearOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.DesdeMedidas;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.RegistrarOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.EditarOficio;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.EditarOficioCompleto;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.NuevoOficio;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.OficioItem;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.Siguiente;
@@ -13,7 +15,6 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -92,15 +93,21 @@ public class CoactivaOficioController {
     return service.registrarManual(body);
   }
 
-  /** Excel con el formato de la matriz NUMERO DE OFICIOS, por año y oficina. */
+  /**
+   * Excel de la matriz NUMERO DE OFICIOS por año y oficina. Con {@code tipo} (pestaña: SB, SEPS, LEV, EMB, MDT,
+   * TRANSITO, EBI) sale solo esa hoja; sin él, las siete.
+   */
   @GetMapping("/oficios/exportar")
   public ResponseEntity<byte[]> exportar(
-      @RequestParam(required = false) Integer anio, @RequestParam(required = false) String oficina) {
+      @RequestParam(required = false) Integer anio,
+      @RequestParam(required = false) String oficina,
+      @RequestParam(required = false) String tipo) {
     int y = anio != null ? anio : java.time.LocalDate.now(ZoneId.of("America/Guayaquil")).getYear();
+    CoactivaOficioExportService.Exportacion x = exportacion.exportar(y, oficina, tipo);
     return ResponseEntity.ok()
-        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("oficios-" + y + ".xlsx").build().toString())
+        .header(HttpHeaders.CONTENT_DISPOSITION, Descargas.adjunto(x.nombre()))
         .contentType(XLSX)
-        .body(exportacion.exportar(y, oficina));
+        .body(x.contenido());
   }
 
   @PostMapping("/oficios/completo")
@@ -121,6 +128,12 @@ public class CoactivaOficioController {
   @PutMapping("/oficios/{id}")
   public OficioItem editar(@PathVariable UUID id, @RequestBody EditarOficio body) {
     return service.editar(id, body);
+  }
+
+  /** Edición completa de un oficio registrado (ficha, número corregido y líneas de embargo). */
+  @PutMapping("/oficios/{id}/completo")
+  public OficioItem editarCompleto(@PathVariable UUID id, @RequestBody EditarOficioCompleto body) {
+    return service.editarCompleto(id, body);
   }
 
   @PostMapping("/oficios/{id}/revisado")
