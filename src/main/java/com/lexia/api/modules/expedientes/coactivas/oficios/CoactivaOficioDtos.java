@@ -52,7 +52,9 @@ public final class CoactivaOficioDtos {
       boolean editadoEnLexia,
       Instant actualizadoAt,
       List<JuicioItem> juicios,
-      List<LineaItem> lineas) {}
+      List<LineaItem> lineas,
+      Integer fojaInicio,
+      Integer fojaFin) {}
 
   /** Edición rápida: se envían los cuatro campos (null borra). */
   public record EditarOficio(String nroTramite, LocalDate fechaEnvio, String respuestaNumero, LocalDate respuestaFecha) {}
@@ -136,4 +138,25 @@ public final class CoactivaOficioDtos {
       LocalDate respuestaFecha,
       List<LineaNueva> lineas,
       List<UUID> expedienteIds) {}
+
+  /**
+   * Edición completa de un oficio ya registrado. El tipo no cambia. {@code numeroManual} vacío conserva el número;
+   * {@code lineas} nulo conserva las líneas; si viene, reemplaza las anteriores.
+   */
+  public record EditarOficioCompleto(
+      String numeroManual,
+      String oficinaCodigo,
+      String objetivo,
+      String entidadDestino,
+      LocalDate fechaProvidencia,
+      LocalDate fechaOficio,
+      String proceso,
+      String coactivado,
+      String provincia,
+      String sucursal,
+      String nroTramite,
+      LocalDate fechaEnvio,
+      String respuestaNumero,
+      LocalDate respuestaFecha,
+      List<LineaNueva> lineas) {}
 }

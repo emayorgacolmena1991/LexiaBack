@@ -1,11 +1,15 @@
 package com.lexia.api.modules.expedientes.coactivas.oficios;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.lexia.api.modules.auth.AuthContext;
@@ -14,6 +18,7 @@ import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaOficinaRepo
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.EditarOficioCompleto;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.LineaNueva;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioDtos.NuevoOficio;
 import com.lexia.api.modules.identity.AuthorizationService;
@@ -118,5 +123,42 @@ class CoactivaOficioCrearCompletoTest {
     assertEquals("0001-2026-ABCD-EMB-ENTIDAD X", creado.numero());
     assertEquals(1, org.mockito.Mockito.mockingDetails(vinculos).getInvocations().stream()
         .filter(i -> i.getMethod().getName().equals("saveAll")).count());
+  }
+
+  @Test
+  void editarCambiaElNumeroYReemplazaLasLineas() {
+    LineaNueva linea =
+        new LineaNueva(new BigDecimal("116.76"), "BANCO X", "OFICIO BANCO", "CUENTA X", "TR-1",
+            LocalDate.of(2026, 1, 9), true, "GESTION");
+    NuevoOficio alta =
+        new NuevoOficio("EMB", 2026, null, null, "EMBARGO", null, null, null, "068-0000-00000", "PERSONA",
+            "MANABI", "PORTOVIEJO", null, null, null, null, List.of(linea), List.of());
+    var creado = service.crearCompleto(alta);
+
+    LineaNueva otra = new LineaNueva(new BigDecimal("50"), "BANCO Y", null, null, null, null, null, null);
+    EditarOficioCompleto cambio =
+        new EditarOficioCompleto("0002-2026-ABCD-EMB-ENTIDAD X", null, "EMBARGO", null, null, null, "068-0000-00000",
+            "PERSONA", "MANABI", "PORTOVIEJO", null, null, null, null, List.of(otra));
+
+    var editado = service.editarCompleto(creado.id(), cambio);
+
+    assertEquals("0002-2026-ABCD-EMB-ENTIDAD X", editado.numero());
+    verify(lineas).deleteByTenantIdAndOficioId(tenant, creado.id());
+  }
+
+  @Test
+  void editarRechazaUnNumeroYaUsado() {
+    NuevoOficio alta =
+        new NuevoOficio("EMB", 2026, null, null, "EMBARGO", null, null, null, null, null,
+            null, null, null, null, null, null, List.of(), List.of());
+    var creado = service.crearCompleto(alta);
+    when(oficios.existsByTenantIdAndNumeroNormalizadoAndDeletedAtIsNull(eq(tenant), anyString())).thenReturn(true);
+
+    EditarOficioCompleto cambio =
+        new EditarOficioCompleto("0007-2026-ABCD-EMB-ENTIDAD X", null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null);
+    RuntimeException e = assertThrows(RuntimeException.class, () -> service.editarCompleto(creado.id(), cambio));
+
+    assertTrue(e.getMessage().contains("Ya existe"));
   }
 }

@@ -17,6 +17,8 @@ import org.springframework.data.domain.Persistable;
 public class CoactivaParticipante implements Persistable<UUID> {
 
   public static final String DEUDOR = "DEUDOR";
+  public static final String GARANTE = "GARANTE";
+  public static final String CODEUDOR = "CODEUDOR";
 
   @Id private UUID id;
 
