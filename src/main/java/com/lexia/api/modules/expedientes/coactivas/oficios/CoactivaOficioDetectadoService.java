@@ -8,21 +8,29 @@ import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacion;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionRepository;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaPlantilla;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaPlantillaRepository;
+import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo;
+import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteRepository;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisis;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisisRepository;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnostico;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnosticoParser;
+import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaPdfTexto;
+import com.lexia.api.modules.ia.ocr.DocumentoCacheStore;
 import com.lexia.api.modules.identity.AuthorizationService;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -42,10 +50,22 @@ public class CoactivaOficioDetectadoService {
   static final Set<String> PLANTILLAS_MEDIDAS =
       Set.of("embargo-banco", "ratificacion-gye", "ratificacion-portoviejo", "ratificacion-portoviejo-2", "ratificacion-chone");
   private static final ZoneId ZONA = ZoneId.of("America/Guayaquil");
+  private static final Pattern MARCA_FOJA = Pattern.compile("--- FOJA (\\d+) ---");
+  /** «OFICIO No. …», «OFICIO Nro. …», «Oficio N° …»: el número va después, en la misma línea. */
+  private static final Pattern NUMERO_OFICIO = Pattern.compile("(?i)\\bOFICIO\\s*(?:N[º°o.]*|NRO\\.?)\\s*[:.]?\\s*(\\d[^\\r\\n]*)");
+  private static final Pattern ANIO = Pattern.compile("\\d{4}");
 
   /** Un oficio detectado. {@code registrado} indica que ya existe como oficio IA del expediente. */
   public record Detectado(
-      String tipoDocumento, String tipo, String nombre, Integer fojaInicio, Integer fojaFin, String numero, boolean registrado) {}
+      String tipoDocumento,
+      String tipo,
+      String nombre,
+      Integer fojaInicio,
+      Integer fojaFin,
+      String numero,
+      boolean registrado,
+      /** De dónde sale el número: «IA» (lo leyó el análisis), «OCR» (se buscó en el texto de las fojas) o nulo. */
+      String origenNumero) {}
 
   public record Registro(Integer fojaInicio, Integer fojaFin, String numero) {}
 
@@ -59,6 +79,8 @@ public class CoactivaOficioDetectadoService {
   private final CoactivaDiagnosticoParser parser;
   private final CoactivaActuacionRepository actuaciones;
   private final CoactivaPlantillaRepository plantillas;
+  private final DocumentoCacheStore cache;
+  private final CoactivaArchivoRepository archivos;
 
   public CoactivaOficioDetectadoService(
       AuthorizationService authorization,
@@ -68,7 +90,9 @@ public class CoactivaOficioDetectadoService {
       CoactivaAnalisisRepository analisis,
       CoactivaDiagnosticoParser parser,
       CoactivaActuacionRepository actuaciones,
-      CoactivaPlantillaRepository plantillas) {
+      CoactivaPlantillaRepository plantillas,
+      DocumentoCacheStore cache,
+      CoactivaArchivoRepository archivos) {
     this.authorization = authorization;
     this.oficios = oficios;
     this.vinculos = vinculos;
@@ -77,6 +101,8 @@ public class CoactivaOficioDetectadoService {
     this.parser = parser;
     this.actuaciones = actuaciones;
     this.plantillas = plantillas;
+    this.cache = cache;
+    this.archivos = archivos;
   }
 
   /**
@@ -105,17 +131,63 @@ public class CoactivaOficioDetectadoService {
     exigirExpediente(tenantId, expedienteId);
     Set<String> registrados = registradosEn(tenantId, expedienteId);
     List<Detectado> salida = new ArrayList<>();
+    String texto = null;
+    boolean textoCargado = false;
     for (CoactivaDiagnostico.Documento d : documentos(tenantId, expedienteId)) {
+      String numero = d.numero() == null || d.numero().isBlank() ? null : d.numero();
+      String origen = numero == null ? null : "IA";
+      if (numero == null) {
+        // La IA no leyó el número: se busca en el texto OCR ya guardado de esas fojas (sin llamar a Azure).
+        if (!textoCargado) {
+          texto = textoOcrDelAnalisis(tenantId, expedienteId);
+          textoCargado = true;
+        }
+        Optional<String> leido = numeroDeOficio(texto, d.fojaInicio(), d.fojaFin());
+        if (leido.isPresent()) {
+          numero = leido.get();
+          origen = "OCR";
+        }
+      }
       salida.add(new Detectado(
           d.tipo(),
           tipoOficio(d.tipo()),
           nombreDocumento(d.tipo()),
           d.fojaInicio(),
           d.fojaFin(),
-          d.numero(),
-          registrados.contains(clave(d.fojaInicio(), d.fojaFin()))));
+          numero,
+          registrados.contains(clave(d.fojaInicio(), d.fojaFin())),
+          origen));
     }
-    return salida;
+    return unirPorFojas(salida);
+  }
+
+  /**
+   * Une los detectados que comparten el mismo rango de fojas: la IA a veces reporta el mismo oficio dos veces
+   * con nombres distintos. Conserva la pestaña reconocida y el primer número disponible. Sin fojas no se une.
+   */
+  static List<Detectado> unirPorFojas(List<Detectado> lista) {
+    Map<String, Detectado> porFojas = new LinkedHashMap<>();
+    for (int i = 0; i < lista.size(); i++) {
+      Detectado d = lista.get(i);
+      String clave = d.fojaInicio() == null ? "sin-fojas-" + i : clave(d.fojaInicio(), d.fojaFin());
+      porFojas.merge(clave, d, CoactivaOficioDetectadoService::unir);
+    }
+    return new ArrayList<>(porFojas.values());
+  }
+
+  private static Detectado unir(Detectado a, Detectado b) {
+    Detectado base = a.tipo() == null && b.tipo() != null ? b : a;
+    Detectado otro = base == a ? b : a;
+    boolean numeroBase = base.numero() != null;
+    return new Detectado(
+        base.tipoDocumento(),
+        base.tipo(),
+        base.nombre(),
+        base.fojaInicio(),
+        base.fojaFin(),
+        numeroBase ? base.numero() : otro.numero(),
+        base.registrado() || otro.registrado(),
+        numeroBase ? base.origenNumero() : otro.origenNumero());
   }
 
   @Transactional
@@ -166,6 +238,66 @@ public class CoactivaOficioDetectadoService {
           .toList();
     }
     return List.of();
+  }
+
+  /** Texto OCR en caché del PDF que analizó la IA. Solo lee la caché: si no está, devuelve nulo. */
+  private String textoOcrDelAnalisis(UUID tenantId, UUID expedienteId) {
+    if (cache == null) {
+      return null;
+    }
+    for (CoactivaAnalisis a : analisis.vigentesDe(tenantId, List.of(expedienteId))) {
+      if (a.getArchivoId() == null) {
+        return null;
+      }
+      String sha = archivos.findByIdAndTenantIdAndDeletedAtIsNull(a.getArchivoId(), tenantId)
+          .map(CoactivaArchivo::getSha256)
+          .orElse(null);
+      if (sha == null || sha.isBlank()) {
+        return null;
+      }
+      return cache.buscar(tenantId, sha, CoactivaPdfTexto.VERSION_CACHE).map(DocumentoCacheStore.Hit::textoOcr).orElse(null);
+    }
+    return null;
+  }
+
+  /**
+   * Número del oficio escrito en sus fojas, según el texto OCR (con marcas «--- FOJA n ---»). Solo acepta una
+   * línea con un año de cuatro cifras. Vacío si no aparece.
+   */
+  static Optional<String> numeroDeOficio(String texto, Integer fojaInicio, Integer fojaFin) {
+    if (texto == null || texto.isBlank() || fojaInicio == null) {
+      return Optional.empty();
+    }
+    int fin = fojaFin == null ? fojaInicio : fojaFin;
+    Matcher m = MARCA_FOJA.matcher(texto);
+    int foja = -1;
+    int desde = 0;
+    while (true) {
+      boolean hay = m.find();
+      int hasta = hay ? m.start() : texto.length();
+      if (foja >= fojaInicio && foja <= fin) {
+        Optional<String> numero = numeroEnTexto(texto.substring(desde, hasta));
+        if (numero.isPresent()) {
+          return numero;
+        }
+      }
+      if (!hay) {
+        return Optional.empty();
+      }
+      foja = Integer.parseInt(m.group(1));
+      desde = m.end();
+    }
+  }
+
+  private static Optional<String> numeroEnTexto(String s) {
+    Matcher m = NUMERO_OFICIO.matcher(s);
+    while (m.find()) {
+      String numero = m.group(1).trim();
+      if (numero.length() >= 6 && numero.length() <= MAX_NUMERO && ANIO.matcher(numero).find()) {
+        return Optional.of(numero);
+      }
+    }
+    return Optional.empty();
   }
 
   /** Claves de fojas de los oficios IA ya registrados en el expediente. */

@@ -1,6 +1,7 @@
 package com.lexia.api.modules.expedientes.coactivas.reportes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +78,26 @@ class CoactivaMatrizExcelTest {
       assertEquals("SI", r2.getCell(CoactivaMatrizExcel.COL_CONVENIO).getStringCellValue());
       assertEquals("NOTIFICACIÓN (COA)", r2.getCell(CoactivaMatrizExcel.COL_ETAPA_ANTERIOR).getStringCellValue());
       assertTrue(hoja.getRow(CoactivaMatrizExcel.PRIMERA_FILA + 2) == null);
+      // Ninguna fila de datos oculta ni a altura 0, y el autofiltro cubre A3:AQ<última> sin criterios.
+      for (Row datos : List.of(r, r2)) {
+        assertFalse(datos.getZeroHeight(), "fila " + (datos.getRowNum() + 1) + " oculta");
+        assertTrue(datos.getHeight() > 0, "fila " + (datos.getRowNum() + 1) + " con altura 0");
+      }
+      var filtro = hoja.getCTWorksheet().getAutoFilter();
+      assertEquals("A3:AS5", filtro.getRef());
+      assertEquals(0, filtro.sizeOfFilterColumnArray());
+    }
+    // El informe oficial del banco (A-AQ) debe cumplir lo mismo.
+    try (InputStream plantilla = new ClassPathResource(CoactivaMatrizExcel.PLANTILLA).getInputStream();
+        XSSFWorkbook oficial =
+            new XSSFWorkbook(new ByteArrayInputStream(CoactivaMatrizExcel.generarOficial(plantilla, filas)))) {
+      XSSFSheet hoja = oficial.getSheet(CoactivaMatrizExcel.HOJA);
+      for (int r = CoactivaMatrizExcel.PRIMERA_FILA; r <= CoactivaMatrizExcel.PRIMERA_FILA + 1; r++) {
+        assertFalse(hoja.getRow(r).getZeroHeight(), "fila " + (r + 1) + " oculta en el informe oficial");
+      }
+      var filtro = hoja.getCTWorksheet().getAutoFilter();
+      assertEquals("A3:AQ5", filtro.getRef());
+      assertEquals(0, filtro.sizeOfFilterColumnArray());
     }
   }
 

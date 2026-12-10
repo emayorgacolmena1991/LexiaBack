@@ -158,7 +158,9 @@ final class CoactivaMatrizExcel {
         quitarControlLexia(hoja);
         wb.removeSheetAt(wb.getSheetIndex(requerir(wb, HOJA_INTERVINIENTES)));
       }
+      visibles(hoja);
       Row modelo = hoja.getRow(PRIMERA_FILA);
+      short alto = altoDeDatos(hoja, modelo);
       CellStyle[] estilos = new CellStyle[COLUMNAS];
       for (int c = 0; c < COLUMNAS; c++) {
         Cell celda = modelo == null ? null : modelo.getCell(c);
@@ -171,9 +173,8 @@ final class CoactivaMatrizExcel {
 
       for (int i = 0; i < filas.size(); i++) {
         Row row = fila(hoja, PRIMERA_FILA + i);
-        if (modelo != null) {
-          row.setHeight(modelo.getHeight());
-        }
+        row.setZeroHeight(false);
+        row.setHeight(alto);
         Fila fila = filas.get(i);
         Object[] valores = valores(fila);
         for (int c = 0; c < ancho; c++) {
@@ -191,6 +192,7 @@ final class CoactivaMatrizExcel {
       }
       int ultima = PRIMERA_FILA + Math.max(filas.size(), 1) - 1;
       hoja.setAutoFilter(new CellRangeAddress(PRIMERA_FILA - 1, ultima, 0, ancho - 1));
+      sinCriteriosDeFiltro(hoja);
       hoja.createFreezePane(1, PRIMERA_FILA);
       if (oficial) {
         wb.write(out);
@@ -215,6 +217,38 @@ final class CoactivaMatrizExcel {
 
       wb.write(out);
       return out.toByteArray();
+    }
+  }
+
+  /**
+   * La plantilla puede traer filas de datos ocultas o a altura 0 (y el alto de la fila modelo lo
+   * heredaban todas las filas escritas, quedando invisibles). Se muestran todas desde la primera de datos.
+   */
+  private static void visibles(XSSFSheet hoja) {
+    for (int r = PRIMERA_FILA; r <= hoja.getLastRowNum(); r++) {
+      Row row = hoja.getRow(r);
+      if (row != null) {
+        row.setZeroHeight(false);
+      }
+    }
+  }
+
+  /** Alto de las filas de datos: el de la fila modelo si es visible; si no, el alto por defecto de la hoja. */
+  private static short altoDeDatos(XSSFSheet hoja, Row modelo) {
+    if (modelo == null || modelo.getZeroHeight() || modelo.getHeight() <= 0) {
+      return hoja.getDefaultRowHeight();
+    }
+    return modelo.getHeight();
+  }
+
+  /** El autofiltro queda abierto: sin criterios de columna ni orden heredados de la plantilla. */
+  private static void sinCriteriosDeFiltro(XSSFSheet hoja) {
+    var filtro = hoja.getCTWorksheet().getAutoFilter();
+    while (filtro.sizeOfFilterColumnArray() > 0) {
+      filtro.removeFilterColumn(0);
+    }
+    if (filtro.isSetSortState()) {
+      filtro.unsetSortState();
     }
   }
 
