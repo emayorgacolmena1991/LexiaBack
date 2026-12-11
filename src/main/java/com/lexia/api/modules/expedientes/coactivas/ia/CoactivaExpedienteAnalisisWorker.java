@@ -75,6 +75,8 @@ public class CoactivaExpedienteAnalisisWorker {
   private static final int MAX_ALERTAS = 40;
   /** ponytail: tope de ventanas; si un juicio nombra más depositarios, subir MAX_FRAGMENTOS. */
   private static final int MAX_FRAGMENTOS = 12;
+  /** Deudores que se leen del análisis además del principal (el 1 ya lo crea la recepción). */
+  private static final int MAX_DEUDORES = 5;
   /** ponytail: 800 centrados en el hit. Subir VENTANA si la cédula queda a más de 400 caracteres. */
   private static final int VENTANA = 800;
   private static final Pattern DEPOSITARIO =
@@ -804,17 +806,22 @@ public class CoactivaExpedienteAnalisisWorker {
     return n;
   }
 
-  /** Codeudores y garantes solidarios que la IA lee en el análisis: se dan de alta si aún no existen. */
+  /**
+   * Deudores, codeudores y garantes solidarios que la IA lee en el análisis: se dan de alta si aún no existen.
+   * El deudor 1 ya lo crea la recepción del expediente, así que solo entran los siguientes.
+   */
   private void sincronizarPersonas(UUID tenantId, UUID expedienteId, Map<String, Object> datos) {
     if (datos == null) {
       return;
     }
-    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.CODEUDOR, "codeudor");
-    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.GARANTE, "garante_solidario");
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.DEUDOR, "deudor", MAX_DEUDORES);
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.CODEUDOR, "codeudor", 2);
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.GARANTE, "garante_solidario", 2);
   }
 
-  private void sincronizarRol(UUID tenantId, UUID expedienteId, Map<String, Object> datos, String rol, String clave) {
-    for (int i = 1; i <= 2; i++) {
+  private void sincronizarRol(
+      UUID tenantId, UUID expedienteId, Map<String, Object> datos, String rol, String clave, int maximo) {
+    for (int i = 1; i <= maximo; i++) {
       Object valor = datos.get("nombre_" + clave + "_" + i);
       String nombre = valor == null ? null : CoactivaTexto.sanitizarDeudor(valor.toString());
       if (nombre == null || nombre.isBlank()) {
