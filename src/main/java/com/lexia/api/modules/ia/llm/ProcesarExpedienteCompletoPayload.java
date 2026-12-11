@@ -30,7 +30,7 @@ public record ProcesarExpedienteCompletoPayload(
         nombres, estadoCivil (admite UNION_DE_HECHO), fechaEmision y fechaVencimiento
         (yyyy-MM-dd), claveCatastral, avaluo (número sin símbolos), areaTerreno (m², número),
         zona (URBANA o RURAL, según la ficha catastral), dormitorios (número, según el informe de
-        avalúo) y saldoDeuda (número).
+        avalúo), saldoDeuda (número), tipoInmueble (CASA, DEPARTAMENTO, LOTE u OTRO) y areaConstruccion (número).
       - datosConsolidados: compradores, vendedores e inmueble del expediente. compradores y
         vendedores son listas SIN tope con TODAS las personas de cada parte (titulares, cónyuges,
         herederos, representantes de compañías y apoderados), cada una con su rol y los id de
@@ -47,7 +47,12 @@ public record ProcesarExpedienteCompletoPayload(
         contiene el dato a corregir y pon los demás en `documentosRelacionados` (lista de id).
         Usa documentoId null SOLO si falta un documento; en ese caso indica
         `tipoDocumentoFaltante` con un código de <tipos_documento>.
-        Cada observación trae `regla` (código R01–R17 o OTRA), `severidad` (la severidad entre
+        Cada observación indica la regla que la origina; si no corresponde a ninguna, usa OTRA.
+        Cuando una regla aplica, observa el hecho sin justificarlo ni restarle importancia.
+        Cada observación trae `tipo`: FALTANTE (falta un documento requerido), FONDO (discrepancia
+        material entre documentos o con la regla), FORMATO (diferencia de forma: separadores,
+        ceros, guiones) o VIGENCIA (fechas o plazos de certificados; el sistema los calcula).
+        Cada observación trae `regla` (código R01–R20 o OTRA), `severidad` (la severidad entre
         corchetes de la regla citada: HIGH, MEDIUM o LOW; bájala a MEDIUM solo si el problema se
         corrige con un documento que se puede obtener), `evidencia` (cita LITERAL del texto del
         documentoId, máximo 200 caracteres) y `confianza` (0 a 1). Sin evidencia no hay observación.
@@ -184,7 +189,14 @@ public record ProcesarExpedienteCompletoPayload(
       String regla,
       String evidencia,
       Double confianza,
-      Boolean requiereRevision) {
+      Boolean requiereRevision,
+      String tipo) {
+
+    /** Tipos de observación: FALTANTE, FONDO, FORMATO o VIGENCIA. */
+    public static final String TIPO_FALTANTE = "FALTANTE";
+    public static final String TIPO_FONDO = "FONDO";
+    public static final String TIPO_FORMATO = "FORMATO";
+    public static final String TIPO_VIGENCIA = "VIGENCIA";
 
     @com.fasterxml.jackson.annotation.JsonCreator
     public Observacion {}
@@ -195,9 +207,30 @@ public record ProcesarExpedienteCompletoPayload(
         String mensaje,
         String documentoId,
         List<String> documentosRelacionados,
+        String tipoDocumentoFaltante,
+        String regla,
+        String evidencia,
+        Double confianza,
+        Boolean requiereRevision) {
+      this(codigo, severidad, mensaje, documentoId, documentosRelacionados, tipoDocumentoFaltante,
+          regla, evidencia, confianza, requiereRevision, null);
+    }
+
+    public Observacion(
+        String codigo,
+        String severidad,
+        String mensaje,
+        String documentoId,
+        List<String> documentosRelacionados,
         String tipoDocumentoFaltante) {
       this(codigo, severidad, mensaje, documentoId, documentosRelacionados, tipoDocumentoFaltante,
-          null, null, null, false);
+          null, null, null, false, null);
+    }
+
+    /** Copia con otra severidad (p. ej. tope MEDIUM en faltantes). */
+    public Observacion conSeveridad(String nuevaSeveridad) {
+      return new Observacion(codigo, nuevaSeveridad, mensaje, documentoId, documentosRelacionados(),
+          tipoDocumentoFaltante, regla, evidencia, confianza, requiereRevision, tipo);
     }
 
     public Observacion(String codigo, String severidad, String mensaje) {
@@ -211,7 +244,7 @@ public record ProcesarExpedienteCompletoPayload(
     /** Copia con la marca de revisión (evidencia no verificada en el OCR). */
     public Observacion marcarRevision() {
       return new Observacion(codigo, severidad, mensaje, documentoId, documentosRelacionados(),
-          tipoDocumentoFaltante, regla, evidencia, confianza, true);
+          tipoDocumentoFaltante, regla, evidencia, confianza, true, tipo);
     }
 
     public boolean revisar() {

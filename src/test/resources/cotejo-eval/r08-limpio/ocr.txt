@@ -57,4 +57,46 @@ Cédula: 1023456781
 Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
 Junta: 0012 Guayaquil
 </documento>
+<documento id="d8" tipo="AVALUO" nombre="avaluo_comercial.pdf">
+INFORME DE AVALÚO COMERCIAL
+Clave catastral: 0901010100100100000
+Área de terreno: 180 m²
+Avalúo comercial: USD 48.500,00
+Área de construcción: 120 m2. Valor del terreno: USD 20.000,00. Valor de la construcción: USD 28.500,00.
+Fecha del informe: 2026-11-15
+Área de construcción: 120 m2
+</documento>
+<documento id="d9" tipo="PAPELETA" nombre="papeleta_comprador.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Junta: 0034 Guayaquil
+</documento>
+<documento id="d10" tipo="CERT_EXPENSAS" nombre="certificado_expensas.pdf">
+CERTIFICADO DE EXPENSAS
+Emitido: 2026-12-02
+Unidad: clave catastral 0901010100100100000
+Expensas pendientes: USD 0,00
+Estado: al día
+</documento>
+<documento id="d11" tipo="DOCS_ADMINISTRADOR_PH" nombre="administrador_ph.pdf">
+ADMINISTRADOR DE LA PROPIEDAD HORIZONTAL
+RUC del administrador: 1790000000002 (ADMINISTRADORA EJEMPLO CIA. LTDA.)
+Nombramiento inscrito: vigente desde 15/01/2026.
+Cédula del administrador: 0912345675, ALVARADO NÚÑEZ PEDRO ANTONIO
+</documento>
+<documento id="d12" tipo="REGLAMENTO_PH" nombre="reglamento_ph.pdf">
+REGLAMENTO INTERNO DE COPROPIEDAD
+Edificio EJEMPLO PH, Guayaquil. Inscrito en el Registro de la Propiedad.
+Unidad: clave catastral 0901010100100100000.
+</documento>
+<documento id="d13" tipo="ESCRITURA_DECLARATORIA_PH" nombre="declaratoria_ph.pdf">
+ESCRITURA DE DECLARATORIA DE PROPIEDAD HORIZONTAL (inscrita)
+Edificio EJEMPLO PH, Guayaquil. Unidad: clave catastral 0901010100100100000.
+Parqueadero 1 y bodega 1 individualizados en la declaratoria.
+</documento>
+<documento id="d14" tipo="ACTA_JUNTA" nombre="acta_asamblea_ph.pdf">
+ACTA DE ASAMBLEA DE COPROPIETARIOS, Edificio EJEMPLO PH
+Fecha: 2026-01-10. Resuelve: nombrar administrador a ALVARADO NÚÑEZ PEDRO ANTONIO.
+</documento>
 </expediente_ocr>

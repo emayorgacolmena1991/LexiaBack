@@ -15,7 +15,7 @@ CÉDULA DE IDENTIDAD
 Número: 1023456781
 Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
 Fecha de nacimiento: 20/07/1978
-Estado civil: SOLTERO
+Estado civil: DIVORCIADO
 Fecha de expedición: 10/05/2023
 Fecha de vencimiento: 10/05/2033
 </documento>
@@ -56,5 +56,25 @@ PAPELETA DE VOTACIÓN
 Cédula: 1023456781
 Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
 Junta: 0012 Guayaquil
+</documento>
+<documento id="d8" tipo="AVALUO" nombre="avaluo_comercial.pdf">
+INFORME DE AVALÚO COMERCIAL
+Clave catastral: 0901010100100100000
+Área de terreno: 180 m²
+Avalúo comercial: USD 48.500,00
+Área de construcción: 120 m2. Valor del terreno: USD 20.000,00. Valor de la construcción: USD 28.500,00.
+Fecha del informe: 2026-11-15
+Área de construcción: 120 m2
+</documento>
+<documento id="d9" tipo="PAPELETA" nombre="papeleta_comprador.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Junta: 0034 Guayaquil
+</documento>
+<documento id="d10" tipo="ACTA_MATRIMONIO_MARGINADA" nombre="partida_matrimonio.pdf">
+PARTIDA DE MATRIMONIO CON MARGINACIÓN
+Contrayentes: PAREDES LUNA JORGE ENRIQUE y MORA VEGA ELENA
+Marginación: divorcio inscrito el 12/03/2020.
 </documento>
 </expediente_ocr>

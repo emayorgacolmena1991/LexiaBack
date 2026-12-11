@@ -44,7 +44,7 @@ public class TitleObservation {
   @Column(name = "tipo_documento_faltante", length = 64)
   private String tipoDocumentoFaltante;
 
-  /** Regla del cotejo (R01–R17 u OTRA). */
+  /** Regla del cotejo (R01–R18 u OTRA). */
   @Column(length = 16)
   private String regla;
 

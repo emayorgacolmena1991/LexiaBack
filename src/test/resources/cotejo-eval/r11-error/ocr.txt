@@ -64,4 +64,8 @@ Poderdante: PAREDES LUNA JORGE ENRIQUE
 Apoderado: ALVARADO NÚÑEZ PEDRO ANTONIO
 Facultad: comparecer en la compraventa de la clave catastral 0901010100100100000
 </documento>
+<documento id="d9" tipo="AVALUO" nombre="avaluo_comercial.pdf">
+INFORME DE AVALÚO COMERCIAL. Clave catastral: 0901010100100100000.
+Área de construcción: 120 m2. Valor del terreno: USD 20.000,00. Valor de la construcción: USD 28.500,00. Avalúo comercial: USD 48.500,00.
+</documento>
 </expediente_ocr>

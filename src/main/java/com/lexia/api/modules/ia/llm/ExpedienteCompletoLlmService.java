@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
@@ -27,8 +28,47 @@ public class ExpedienteCompletoLlmService {
   public static final String PROMPT_COTEJO_BASE = "PROMPT_COTEJO_BASE";
   static final String CANTON_NO_INDICADO = "NO INDICADO";
   static final ZoneId ZONA_ANALISIS = ZoneId.of("America/Guayaquil");
+  // Frases que describen lo que hace Java (no la IA): se quitan del texto de reglas enviado al modelo.
+  private static final Pattern FRASE_SISTEMA = Pattern.compile("(^|(?<=\\.)\\s+)El sistema[^.]*\\.");
   /** MDC para que el log de caché de ClaudeAnalysisService sepa tenant y prompt. */
   public static final String MDC_TENANT = "lexia.tenant";
+
+  static final String CONTEXTO_HIPOTECA_BIESS =
+      "El inmueble está hipotecado y eso es lo esperado: la hipoteca vigente (incluida la del BIESS)"
+          + " se cancela con este crédito. Los vendedores son los titulares actuales inscritos. No"
+          + " observes la hipoteca vigente ni la falta de su cancelación.";
+  static final String CONTEXTO_SUSTITUCION =
+      "El deudor es el titular inscrito y conserva el inmueble; no hay compraventa ni vendedor. La"
+          + " hipoteca vigente con la entidad acreedora se sustituye por la del BIESS. El expediente"
+          + " incluye documentos de la entidad acreedora actual (RUC, poder o nombramiento de su"
+          + " representante, cédula del apoderado, cancelación o liquidación de la hipoteca): son parte"
+          + " del trámite.";
+  static final String CONTEXTO_COMPRAVENTA =
+      "Compraventa de una vivienda construida; el inmueble debe estar libre de gravámenes al firmar.";
+  static final String CONTEXTO_TRAMITE_REFUERZO =
+      "La escritura de compraventa, la promesa, la hipoteca y el mutuo de ESTE trámite todavía no"
+          + " existen: nunca observes su ausencia. El título a revisar es la escritura antecedente."
+          + " El comprador o solicitante todavía no es titular: es normal que no aparezca en la historia"
+          + " de dominio ni en la escritura antecedente. No observes su ausencia.";
+
+  /** Bloque contexto_producto para el prompt base; vacío si el producto no tiene uno. */
+  static String contextoProducto(String productCode) {
+    String code = productCode == null ? "" : productCode.trim();
+    String texto =
+        switch (code) {
+          case "VIV_HIPOTECADA_BIESS" -> CONTEXTO_HIPOTECA_BIESS;
+          case "SUSTITUCION_HIPOTECA" -> CONTEXTO_SUSTITUCION;
+          case "VIV_TERMINADA_IND", "VIV_TERMINADA_PREF", "VIV_TERMINADA_SOLID",
+              "VIV_TERMINADA_COMPANIA", "TERRENO_Y_VIVIENDA" -> CONTEXTO_COMPRAVENTA;
+          default -> "";
+        };
+    return texto.isEmpty() ? "" : "<contexto_producto>\n" + texto + "\n</contexto_producto>";
+  }
+
+  /** Quita las oraciones que empiezan con "El sistema": la IA no calcula; Java sí. */
+  static String textoParaIa(String texto) {
+    return FRASE_SISTEMA.matcher(texto).replaceAll("").trim();
+  }
   public static final String MDC_PROMPT_KEY = "lexia.promptKey";
   private static final org.slf4j.Logger LOG =
       org.slf4j.LoggerFactory.getLogger(ExpedienteCompletoLlmService.class);
@@ -89,7 +129,7 @@ public class ExpedienteCompletoLlmService {
             tenantId, code, canton, ReglasCotejoService.DECIDE_MIXTA, condicionesConfirmadas));
     String reglasTexto =
         activas.stream()
-            .map(r -> "- " + r.codigo() + " [" + r.severidadBase() + "]: " + r.texto())
+            .map(r -> "- " + r.codigo() + " [" + r.severidadBase() + "]: " + textoParaIa(r.texto()))
             .collect(Collectors.joining("\n"));
     if (!activas.isEmpty()) {
       promptKey = PROMPT_COTEJO_BASE;
@@ -101,10 +141,13 @@ public class ExpedienteCompletoLlmService {
             Map.of(
                 "canton", cantonResuelto,
                 "contextoExpediente", "",
+                "contextoProducto", contextoProducto(code),
                 "reglasActivas", reglasTexto));
     String bloqueTramite =
         "<contexto_tramite>\nFECHA DE ANÁLISIS: "
             + LocalDate.now(ZONA_ANALISIS)
+            + "\n"
+            + CONTEXTO_TRAMITE_REFUERZO
             + (ctx.isBlank() ? "" : "\n" + ctx)
             + "\n</contexto_tramite>\n\n";
     MDC.put(MDC_TENANT, String.valueOf(tenantId));

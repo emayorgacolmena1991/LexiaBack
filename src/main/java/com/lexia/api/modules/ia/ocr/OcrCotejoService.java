@@ -132,6 +132,11 @@ public class OcrCotejoService {
     if (docs.isEmpty()) {
       docs = documentosBorrador(caso, tenantId);
     }
+    // Caso promovido desde un borrador: el estudio IA quedó en el borrador de origen (sessionId).
+    UUID origen = parseUuid(id);
+    if (docs.isEmpty() && origen != null && !origen.equals(caso)) {
+      docs = documentosBorrador(origen, tenantId);
+    }
     SeccionesCotejo secciones = seccionesDesdeExtraccion(docs);
     if (secciones.sections().isEmpty()) {
       LOG.info("Cotejo sessionId={} caseId={}: sin extracción (ejecutar analizar-ia)", id, caso);

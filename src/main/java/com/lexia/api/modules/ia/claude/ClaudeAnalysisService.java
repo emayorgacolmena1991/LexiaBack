@@ -1340,7 +1340,18 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
         "description",
         "Solo si documentoId es null: código de <tipos_documento> del documento que falta, o"
             + " DOCUMENTO_DEL_TRAMITE (código reservado; se descarta).");
-    itemProps.putObject("regla").putArray("type").add("string").add("null");
+    ObjectNode tipo = itemProps.putObject("tipo");
+    tipo.put("type", "string");
+    tipo.putArray("enum").add("FALTANTE").add("FONDO").add("FORMATO").add("VIGENCIA");
+    tipo.put("description", "FALTANTE, FONDO, FORMATO o VIGENCIA; ver SALIDA OBLIGATORIA.");
+    ObjectNode regla = itemProps.putObject("regla");
+    regla.put("type", "string");
+    ArrayNode codigosRegla = regla.putArray("enum");
+    for (int i = 1; i <= 20; i++) {
+      codigosRegla.add(String.format("R%02d", i));
+    }
+    codigosRegla.add("OTRA");
+    regla.put("description", "Regla que origina la observación; OTRA si no corresponde a ninguna.");
     ObjectNode evidencia = itemProps.putObject("evidencia");
     evidencia.putArray("type").add("string").add("null");
     evidencia.put(
@@ -1354,7 +1365,9 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
         .add("mensaje")
         .add("documentoId")
         .add("documentosRelacionados")
-        .add("tipoDocumentoFaltante");
+        .add("tipoDocumentoFaltante")
+        .add("regla")
+        .add("tipo");
     ObjectNode validaciones = props.putObject("validaciones");
     validaciones.put("type", "array");
     validaciones.putObject("items").put("type", "string");

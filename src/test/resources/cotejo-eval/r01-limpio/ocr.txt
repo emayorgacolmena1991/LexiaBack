@@ -57,4 +57,10 @@ Cédula: 1023456781
 Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
 Junta: 0012 Guayaquil
 </documento>
+<documento id="d8" tipo="PAPELETA" nombre="papeleta_comprador.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Junta: 0034 Guayaquil
+</documento>
 </expediente_ocr>

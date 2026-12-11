@@ -62,6 +62,7 @@ INFORME DE AVALÚO
 Clave catastral: 0901010100100100000
 Dormitorios: 3
 Avalúo comercial: USD 125000
+Área de construcción: 120 m2. Valor del terreno: USD 45.000,00. Valor de la construcción: USD 80.000,00.
 Fecha del informe: 2026-11-15
 </documento>
 </expediente_ocr>

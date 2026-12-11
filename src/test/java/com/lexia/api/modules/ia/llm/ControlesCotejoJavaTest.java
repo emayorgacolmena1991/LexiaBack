@@ -215,4 +215,49 @@ class ControlesCotejoJavaTest {
   void sinReglasActivasNoObservaNada() {
     assertTrue(evaluar(List.of(doc("d1", "CEDULA", Map.of("numeroIdentificacion", "1712345676")))).isEmpty());
   }
+
+  @Test
+  void r18LoteObservaConDocumentoId() {
+    activa("VIV_TERMINADA_IND", "R18", "HIGH");
+
+    List<Observacion> obs =
+        evaluar("VIV_TERMINADA_IND", List.of(doc("d3", "HISTORIA_DOMINIO", Map.of("tipoInmueble", "LOTE"))));
+
+    assertEquals(1, obs.size());
+    assertEquals("R18", obs.get(0).codigo());
+    assertEquals("HIGH", obs.get(0).severidad());
+    assertEquals("d3", obs.get(0).documentoId());
+  }
+
+  @Test
+  void r18AreaConstruccionCeroObserva() {
+    activa("VIV_TERMINADA_IND", "R18", "HIGH");
+
+    List<Observacion> obs =
+        evaluar("VIV_TERMINADA_IND", List.of(doc("d5", "AVALUO", Map.of("areaConstruccion", "0"))));
+
+    assertEquals(1, obs.size());
+    assertEquals("d5", obs.get(0).documentoId());
+  }
+
+  @Test
+  void r18CasaConConstruccionNoObserva() {
+    activa("VIV_TERMINADA_IND", "R18", "HIGH");
+
+    List<Observacion> obs =
+        evaluar(
+            "VIV_TERMINADA_IND",
+            List.of(doc("d5", "AVALUO", Map.of("tipoInmueble", "CASA", "areaConstruccion", "120"))));
+
+    assertTrue(obs.isEmpty());
+  }
+
+  @Test
+  void r18SinDatoNoObserva() {
+    activa("VIV_TERMINADA_IND", "R18", "HIGH");
+
+    List<Observacion> obs = evaluar("VIV_TERMINADA_IND", List.of(doc("d5", "AVALUO", Map.of())));
+
+    assertTrue(obs.isEmpty());
+  }
 }

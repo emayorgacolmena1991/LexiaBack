@@ -38,6 +38,15 @@ public class BorradorPromocionService {
     this.comparecientes = comparecientes;
   }
 
+  /** Opcional (setter): el estudio IA del borrador pasa al expediente promovido. */
+  private ObjectProvider<com.lexia.api.modules.expedientes.escrituracion.core.IaAnalysisService> ia;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void setIa(
+      ObjectProvider<com.lexia.api.modules.expedientes.escrituracion.core.IaAnalysisService> ia) {
+    this.ia = ia;
+  }
+
   @org.springframework.beans.factory.annotation.Autowired
   void setCondiciones(
       ObjectProvider<com.lexia.api.modules.expedientes.requisitos.CondicionesCasoService> condiciones) {
@@ -111,6 +120,9 @@ public class BorradorPromocionService {
     if (comparecientes != null) {
       comparecientes.ifAvailable(
           service -> service.moverDeBorrador(tenantId, draft.getId(), created.id()));
+    }
+    if (ia != null) {
+      ia.ifAvailable(service -> service.copiarEstudioDeBorrador(tenantId, draft, created.id()));
     }
     return created.id();
   }

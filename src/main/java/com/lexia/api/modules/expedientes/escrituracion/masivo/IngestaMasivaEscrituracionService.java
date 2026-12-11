@@ -1694,15 +1694,11 @@ public class IngestaMasivaEscrituracionService {
       List<String> faltan = new ArrayList<>();
       var resolucion =
           productos.resolverRequisitos(tenantId, fila.expedienteId, fila.productCode, fila.canton);
-      for (var requisito : resolucion.requisitos()) {
-        if (requisito.obligatorio()
-            && StringUtils.hasText(requisito.tipo())
-            && !presentes.contains(requisito.tipo())) {
-          String nombre =
-              StringUtils.hasText(requisito.descripcion()) ? requisito.descripcion() : requisito.tipo();
-          if (!faltan.contains(nombre)) {
-            faltan.add(nombre);
-          }
+      for (var requisito : resolucion.obligatoriosSinDocumento(presentes)) {
+        String nombre =
+            StringUtils.hasText(requisito.descripcion()) ? requisito.descripcion() : requisito.tipo();
+        if (!faltan.contains(nombre)) {
+          faltan.add(nombre);
         }
       }
       return faltan;

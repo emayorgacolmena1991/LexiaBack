@@ -14,6 +14,8 @@ ESCRITURA DE CONSTITUCIÓN
 Compañía: CONSTRUCTORA EJEMPLO S.A.
 RUC: 1790000000001
 Representante legal: PAREDES LUNA JORGE ENRIQUE
+Certificado 1,5 por mil: pagado 2026-11-10
+Patente municipal: vigente 2026
 </documento>
 <documento id="d3" tipo="HISTORIA_DOMINIO" nombre="certificado_registro.pdf">
 REGISTRO DE LA PROPIEDAD DEL CANTÓN GUAYAQUIL
@@ -22,10 +24,56 @@ Fecha de emisión: 2026-11-20
 Clave catastral: 0901010100100100000
 Titular: CONSTRUCTORA EJEMPLO S.A.
 Gravámenes: libre de gravámenes.
+Linderos: Norte: calle Los Ceibos; Sur: lote 14; Este: lote 12; Oeste: calle Los Almendros.
 </documento>
 <documento id="d4" tipo="NOMBRAMIENTO_RL" nombre="nombramiento.pdf">
 NOMBRAMIENTO DEL REPRESENTANTE LEGAL
 Representante: PAREDES LUNA JORGE ENRIQUE
 Vigente desde 03/02/2026, inscrito en el Registro Mercantil.
+</documento>
+<documento id="d5" tipo="AVALUO" nombre="avaluo_comercial.pdf">
+INFORME DE AVALÚO COMERCIAL
+Clave catastral: 0901010100100100000
+Área de terreno: 180 m²
+Avalúo comercial: USD 48.500,00
+Área de construcción: 120 m2. Valor del terreno: USD 20.000,00. Valor de la construcción: USD 28.500,00.
+Fecha del informe: 2026-11-15
+Linderos: Norte: calle Los Ceibos; Sur: lote 14; Este: lote 12; Oeste: calle Los Almendros.
+Área de construcción: 120 m2
+</documento>
+<documento id="d6" tipo="CEDULA" nombre="cedula_representante.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Fecha de nacimiento: 20/07/1978
+Estado civil: SOLTERO
+Fecha de expedición: 10/05/2023
+Fecha de vencimiento: 10/05/2033
+</documento>
+<documento id="d7" tipo="PAPELETA" nombre="papeleta_comprador.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Junta: 0034 Guayaquil
+</documento>
+<documento id="d8" tipo="PAPELETA" nombre="papeleta_representante.pdf">
+PAPELETA DE VOTACIÓN
+Cédula: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Junta: 0012 Guayaquil
+</documento>
+<documento id="d9" tipo="ACTA_JUNTA" nombre="acta_junta.pdf">
+ACTA DE JUNTA GENERAL DE CONSTRUCTORA EJEMPLO S.A.
+Fecha: 2026-10-20. Resuelve: aprobar la venta del inmueble con clave catastral 0901010100100100000 a ARÉVALO TORRES MARÍA LUCÍA.
+</documento>
+<documento id="d10" tipo="ESCRITURA_ANTECEDENTE" nombre="escritura_antecedente.pdf">
+ESCRITURA PÚBLICA DE COMPRAVENTA (antecedente)
+Otorgada el 10/06/2015 ante notario de Guayaquil.
+Vendedor: CARLOS ALBERTO SALAZAR VIVAR
+Comprador: CONSTRUCTORA EJEMPLO S.A.
+Inmueble: clave catastral 0901010100100100000, casa de 180 m² de terreno
+Avalúo: USD 48.500,00
+Linderos: Norte: calle Los Ceibos; Sur: lote 14; Este: lote 12; Oeste: calle Los Almendros.
 </documento>
 </expediente_ocr>

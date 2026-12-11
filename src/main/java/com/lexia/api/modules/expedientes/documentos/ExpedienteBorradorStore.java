@@ -58,6 +58,21 @@ public class ExpedienteBorradorStore {
     return Optional.of(row);
   }
 
+  /** Borrador del que salió el expediente (promoción). Vacío si el expediente no nació de borrador. */
+  @Transactional(readOnly = true)
+  public Optional<ExpedienteBorrador> findByPromotedCaseId(UUID caseId, UUID tenantId) {
+    return entityManager
+        .createQuery(
+            "SELECT b FROM ExpedienteBorrador b WHERE b.promotedCaseId = :caso AND b.tenantId = :tenant",
+            ExpedienteBorrador.class)
+        .setParameter("caso", caseId)
+        .setParameter("tenant", tenantId)
+        .setMaxResults(1)
+        .getResultList()
+        .stream()
+        .findFirst();
+  }
+
   /** Persiste el estudio IA en el borrador. La fila ya está en el persistence context. */
   @Transactional
   public void guardarEstudio(UUID id, UUID tenantId, String json) {

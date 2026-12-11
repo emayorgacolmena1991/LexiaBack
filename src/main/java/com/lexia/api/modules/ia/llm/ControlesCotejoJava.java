@@ -31,6 +31,7 @@ public class ControlesCotejoJava {
   public static final String R12 = "R12";
   public static final String R14 = "R14";
   public static final String R15 = "R15";
+  public static final String R18 = "R18";
   static final String PRODUCTO_PREFERENCIAL = "VIV_TERMINADA_PREF";
   /** Avalúo máximo de vivienda preferencial, en SBU. */
   static final double AVALUO_MAX_PREF_SBU = 228.42;
@@ -81,6 +82,9 @@ public class ControlesCotejoJava {
     }
     if (activos.containsKey(R15) && PRODUCTO_PREFERENCIAL.equals(productCode)) {
       out.addAll(avaluoPreferencial(docs, activos.get(R15), AVALUO_MAX_PREF_SBU * sbu));
+    }
+    if (activos.containsKey(R18)) {
+      out.addAll(construccion(docs, activos.get(R18)));
     }
     return out;
   }
@@ -274,6 +278,37 @@ public class ControlesCotejoJava {
                 d.documentoId(),
                 List.of(),
                 "avaluo: " + avaluo + "; límite: " + limite));
+      }
+    }
+    return List.of();
+  }
+
+  /** R18: observa solo si un documento dice expresamente tipoInmueble LOTE o areaConstruccion 0. */
+  private static List<Observacion> construccion(
+      List<DocumentoExtraido> docs, ReglasCotejoService.Regla regla) {
+    for (DocumentoExtraido d : docs) {
+      if (d.documentoId() == null) {
+        continue;
+      }
+      String tipo = texto(d.datosClave().get("tipoInmueble"));
+      Double area = numero(d.datosClave().get("areaConstruccion"));
+      if ("LOTE".equalsIgnoreCase(tipo)) {
+        return List.of(
+            observacion(
+                regla,
+                "El documento describe el inmueble como lote, sin construcción; el producto exige vivienda.",
+                d.documentoId(),
+                List.of(),
+                "tipoInmueble: " + tipo));
+      }
+      if (area != null && area == 0) {
+        return List.of(
+            observacion(
+                regla,
+                "El documento indica área de construcción 0; el producto exige vivienda con construcción.",
+                d.documentoId(),
+                List.of(),
+                "areaConstruccion: 0"));
       }
     }
     return List.of();

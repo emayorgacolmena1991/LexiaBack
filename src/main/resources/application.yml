@@ -312,7 +312,7 @@ lexia:
       ${contextoExpediente}
       CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
       La nueva hipoteca y el mutuo objeto del presente trámite AÚN NO EXISTEN: los elaborará el estudio jurídico. Nunca los observes como faltantes.
-      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el deudor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
       Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
@@ -372,9 +372,12 @@ lexia:
     PROMPT_COTEJO_BASE: |
       Eres un sistema experto en validación y cotejo notarial en el cantón ${canton}.
       Recibirás el texto OCR dentro de <expediente_ocr>, con cada documento marcado como <documento id="..." tipo="..." nombre="...">.
-      ${contextoExpediente}
+      ${contextoProducto}
 
       No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
+      No calcules montos, límites, áreas máximas ni vigencias: el sistema los calcula. Cuando dudes si algo es una diferencia de fondo, no lo observes.
+      No observes diferencias de formato en números ni claves catastrales (guiones, puntos, ceros, separadores).
+      No pidas documentos que no estén en REQUISITOS APLICABLES ni en una regla: la falta de documentos requeridos la detecta el sistema. Compara solo entre los documentos que están en el expediente.
 
       REGLAS ACTIVAS DEL TRÁMITE (aplícalas solo si el documento permite verificarlas):
       ${reglasActivas}
@@ -385,7 +388,8 @@ lexia:
       - Usa estos nombres en datosClave cuando el dato exista: numeroIdentificacion, nombres,
         estadoCivil (admite UNION_DE_HECHO), fechaEmision y fechaVencimiento (yyyy-MM-dd),
         claveCatastral, avaluo (número sin símbolos), areaTerreno (m², número), zona (URBANA o
-        RURAL), dormitorios (número) y saldoDeuda (número).
+        RURAL), dormitorios (número), saldoDeuda (número), tipoInmueble (CASA, DEPARTAMENTO, LOTE u OTRO) y areaConstruccion (número).
+      - Cada observación indica la regla que la origina; si no corresponde a ninguna, usa OTRA.
       - La severidad de cada observación es la que indica entre corchetes su regla.
       - Observa solo discrepancias materiales para la escrituración.
 

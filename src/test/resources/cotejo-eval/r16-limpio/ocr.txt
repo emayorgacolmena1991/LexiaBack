@@ -2,7 +2,7 @@
 <documento id="d1" tipo="CEDULA" nombre="cedula_solidaria.pdf">
 REPÚBLICA DEL ECUADOR
 CÉDULA DE IDENTIDAD
-Número: 1712345675
+Número: 1722222229
 Apellidos y nombres: PAREDES LUNA ROSA ELENA
 Fecha de nacimiento: 03/09/1982
 Estado civil: SOLTERA
@@ -11,8 +11,62 @@ Fecha de vencimiento: 10/05/2033
 </documento>
 <documento id="d2" tipo="PAPELETA" nombre="papeleta_solidaria.pdf">
 CERTIFICADO DE VOTACIÓN
-Número de cédula: 1712345675
+Número de cédula: 1722222229
 Apellidos y nombres: PAREDES LUNA ROSA ELENA
 Fecha de emisión: 2026-10-01
+</documento>
+<documento id="d3" tipo="CEDULA" nombre="cedula_comprador.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Fecha de expedición: 02/02/2024
+Fecha de vencimiento: 02/02/2034
+</documento>
+<documento id="d4" tipo="PAPELETA" nombre="papeleta_comprador.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Junta: 0034 Guayaquil
+</documento>
+<documento id="d5" tipo="ESCRITURA_ANTECEDENTE" nombre="escritura_antecedente.pdf">
+ESCRITURA PÚBLICA DE COMPRAVENTA (antecedente)
+Otorgada el 10/06/2015 ante notario de Guayaquil.
+Vendedor: CARLOS ALBERTO SALAZAR VIVAR
+Comprador: PAREDES LUNA JORGE ENRIQUE
+Inmueble: clave catastral 0901010100100100000, casa de 180 m² de terreno
+Avalúo: USD 48.500,00
+</documento>
+<documento id="d6" tipo="HISTORIA_DOMINIO" nombre="historia_dominio.pdf">
+HISTORIA DE DOMINIO
+Clave catastral: 0901010100100100000
+10/06/2015: CARLOS ALBERTO SALAZAR VIVAR a PAREDES LUNA JORGE ENRIQUE
+Titular actual: PAREDES LUNA JORGE ENRIQUE
+Estado: vigente, sin fallecimiento inscrito
+Gravámenes: libre de gravámenes.
+</documento>
+<documento id="d7" tipo="AVALUO" nombre="avaluo_comercial.pdf">
+INFORME DE AVALÚO COMERCIAL
+Clave catastral: 0901010100100100000
+Área de terreno: 180 m²
+Avalúo comercial: USD 48.500,00
+Área de construcción: 120 m2. Valor del terreno: USD 20.000,00. Valor de la construcción: USD 28.500,00.
+Fecha del informe: 2026-11-15
+Área de construcción: 120 m2
+</documento>
+<documento id="d8" tipo="CEDULA" nombre="cedula_vendedor.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Estado civil: SOLTERO
+Fecha de expedición: 10/05/2023
+Fecha de vencimiento: 10/05/2033
+</documento>
+<documento id="d9" tipo="PAPELETA" nombre="papeleta_vendedor.pdf">
+PAPELETA DE VOTACIÓN
+Cédula: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Junta: 0012 Guayaquil
 </documento>
 </expediente_ocr>

@@ -195,7 +195,18 @@ public class ComparecientesService {
     java.util.Set<String> documentos = new java.util.HashSet<>();
     carga.listarDocumentos(idExpediente).forEach(d -> documentos.add(d.idDocumento()));
     int creados = crearDesdeIa(ctx, idExpediente, Parte.COMPRADORA, datos.compradores(), documentos);
-    creados += crearDesdeIa(ctx, idExpediente, Parte.VENDEDORA, datos.vendedores(), documentos);
+    var vendedoresIa = datos.vendedores();
+    // Sustitución: no hay compraventa ni vendedor; lo que la IA marque como vendedor (p. ej. el
+    // acreedor de la hipoteca vigente) no es compareciente.
+    if (com.lexia.api.modules.expedientes.minutas.MinutaTemplateCatalog.PRODUCT_SUSTITUCION_HIPOTECA
+        .equalsIgnoreCase(ctx.productCode()) && !vendedoresIa.isEmpty()) {
+      LOG.info(
+          "comparecientes: sustitución sin vendedor, descartados={} expediente={}",
+          vendedoresIa.size(),
+          ctx.expedienteId());
+      vendedoresIa = List.of();
+    }
+    creados += crearDesdeIa(ctx, idExpediente, Parte.VENDEDORA, vendedoresIa, documentos);
     LOG.info("comparecientes: IA creó={} expediente={}", creados, ctx.expedienteId());
   }
 

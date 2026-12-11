@@ -2,6 +2,7 @@ package com.lexia.api.modules.expedientes.caso;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,8 +13,10 @@ import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.CaseDetailItem;
 import com.lexia.api.modules.expedientes.caso.ExpedienteDtos.PromoverBorradorRequest;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorrador;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorradorStore;
+import com.lexia.api.modules.expedientes.escrituracion.core.IaAnalysisService;
 import com.lexia.api.modules.expedientes.minutas.DatosBiessMinuta;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +39,8 @@ class BorradorPromocionServiceTest {
   @Mock private ObjectProvider<CaseService> caseServices;
   @Mock private ObjectProvider<ExpedienteSeguimientoService> seguimiento;
   @Mock private CaseService caseService;
+  @Mock private ObjectProvider<IaAnalysisService> iaProvider;
+  @Mock private IaAnalysisService ia;
 
   private BorradorPromocionService service;
 
@@ -100,6 +105,29 @@ class BorradorPromocionServiceTest {
 
     verify(caseService).actualizarNumeroInstancia(OFFICIAL, "INS-7");
     verify(caseService, never()).createCase(any());
+  }
+
+  @Test
+  void promoverCopiaElEstudioIaDelBorradorAlExpediente() {
+    ExpedienteBorrador draft =
+        ExpedienteBorrador.loaded(DRAFT, TENANT, null, "VIV_HIPOTECADA_BIESS", "DAULE", "DIGITAL_SEPARADO");
+    when(legalCases.findByIdAndTenantIdAndDeletedAtIsNull(DRAFT, TENANT)).thenReturn(Optional.empty());
+    when(borradores.find(DRAFT, TENANT)).thenReturn(Optional.of(draft));
+    when(caseServices.getIfAvailable()).thenReturn(caseService);
+    when(caseService.createCase(any())).thenReturn(detail(OFFICIAL));
+    when(caseService.getCase(OFFICIAL)).thenReturn(detail(OFFICIAL));
+    doAnswer(
+            inv -> {
+              ((Consumer<IaAnalysisService>) inv.getArgument(0)).accept(ia);
+              return null;
+            })
+        .when(iaProvider)
+        .ifAvailable(any());
+    service.setIa(iaProvider);
+
+    service.promover(new PromoverBorradorRequest(DRAFT, "Casa", "Ana", null, null, null, null, null, null));
+
+    verify(ia).copiarEstudioDeBorrador(TENANT, draft, OFFICIAL);
   }
 
   private static CaseDetailItem detail(UUID id) {
