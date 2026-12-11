@@ -10,6 +10,8 @@ import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteRepository;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaTareaSugerida;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaTareaSugeridaRepository;
+import com.lexia.api.modules.expedientes.coactivas.CoactivaTexto;
+import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteService;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipante;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaPlantillaDataMapper;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
@@ -90,8 +92,17 @@ public class CoactivaExpedienteAnalisisWorker {
       INSTRUCCIÓN: La pieza nueva puede cambiar la etapa, cerrar observaciones ya resueltas o agregar tareas. Actualiza etapa_sugerida, resuelve observaciones que el documento cierre y suma acciones nuevas. No elimines hitos confirmados salvo revocatoria explícita.
       """;
   private static final String TIPO_PROMPT = "EXPEDIENTE_UNIFICADO";
+  /**
+   * Texto de respaldo si no hay fila activa en coactiva_prompt_catalog. Debe llevar la misma regla de
+   * notificaciones OPI que la fila de la base (V135).
+   */
   private static final String PROMPT_FALLBACK =
-      "Eres un auditor legal de BanEcuador. Diagnostica el expediente coactivo completo.";
+      "Eres un auditor legal de BanEcuador. Diagnostica el expediente coactivo completo. "
+          + "Notificaciones OPI: en datos_extraidos.notificaciones_opi lista cada notificación de cada persona citada "
+          + "(titular, codeudores y garantes), con: persona, identificacion, medio (\"PERSONAL\", \"BOLETA\" o \"CORREO\"), "
+          + "numero_boleta, fecha (AAAA-MM-DD o null) y firmada (true solo si la razón tiene firma o constancia de quien recibió). "
+          + "Regla de citación por persona: 1 notificación PERSONAL con fecha y firma, o 2 BOLETAS con fecha y firma, "
+          + "o 1 CORREO con fecha. Una sola boleta NO cita. No inventes fechas ni firmas.";
 
   private final CoactivaArchivoRepository archivos;
   private final CoactivaArchivoStorage storage;
@@ -583,6 +594,7 @@ public class CoactivaExpedienteAnalisisWorker {
                         diag.etapaNormalizada() != null ? diag.etapaNormalizada() : fusion.etapa(),
                         previo == null ? null : previo.id()));
             poblarTareas(tenantId, archivo.getExpedienteId(), guardado.getId(), fusion.json());
+            sincronizarPersonas(tenantId, archivo.getExpedienteId(), diag.datosExtraidos());
           }
           archivo.registrarResultadoIa(
               CoactivaArchivo.IA_APROBADO, null, diag.porcentajeCompletitud(), checklist(diag.documentos()));
@@ -792,6 +804,39 @@ public class CoactivaExpedienteAnalisisWorker {
     return n;
   }
 
+  /** Codeudores y garantes solidarios que la IA lee en el análisis: se dan de alta si aún no existen. */
+  private void sincronizarPersonas(UUID tenantId, UUID expedienteId, Map<String, Object> datos) {
+    if (datos == null) {
+      return;
+    }
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.CODEUDOR, "codeudor");
+    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.GARANTE, "garante_solidario");
+  }
+
+  private void sincronizarRol(UUID tenantId, UUID expedienteId, Map<String, Object> datos, String rol, String clave) {
+    for (int i = 1; i <= 2; i++) {
+      Object valor = datos.get("nombre_" + clave + "_" + i);
+      String nombre = valor == null ? null : CoactivaTexto.sanitizarDeudor(valor.toString());
+      if (nombre == null || nombre.isBlank()) {
+        continue;
+      }
+      int orden = i;
+      boolean existe =
+          participantes.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, expedienteId).stream()
+              .anyMatch(p -> rol.equals(p.getRol()) && p.getOrden() == orden);
+      if (existe) {
+        continue;
+      }
+      CoactivaParticipante persona = CoactivaParticipante.create(tenantId, expedienteId, rol, i, nombre, "IA");
+      Object cedula = datos.get("cedula_" + clave + "_" + i);
+      String identificacion = cedula == null ? null : CoactivaTexto.normalizarIdentificacion(cedula.toString());
+      if (identificacion != null) {
+        persona.setIdentificacion(identificacion, CoactivaExpedienteService.tipoIdentificacionDe(identificacion));
+      }
+      participantes.save(persona);
+    }
+  }
+
   private static String textoConHistorial(String ocr, Previo previo) {
     if (previo == null || previo.json() == null || previo.json().isBlank() || "{}".equals(previo.json())) {
       return ocr;
@@ -961,6 +1006,10 @@ public class CoactivaExpedienteAnalisisWorker {
         }
         if (fojaVacia(prev.get("foja_fin"))) {
           copiar(prev, (ObjectNode) item, "foja_fin");
+        }
+        JsonNode numeroPrev = prev.get("numero_oficio");
+        if (numeroPrev == null || numeroPrev.isNull() || numeroPrev.asText("").isBlank()) {
+          copiar(prev, (ObjectNode) item, "numero_oficio");
         }
       }
       prev.put("presente", prev.path("presente").asBoolean(false) || item.path("presente").asBoolean(false));

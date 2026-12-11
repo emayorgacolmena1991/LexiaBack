@@ -12,6 +12,7 @@ import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDto
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaRequest;
 import com.lexia.api.modules.identity.AuthorizationService;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -36,16 +38,19 @@ public class CoactivaDelegadoService {
   private final CoactivaDelegadoOficinaRepository asignaciones;
   private final CoactivaOficinaRepository oficinas;
   private final AuthorizationService authorization;
+  private final ZoneId zona;
 
   public CoactivaDelegadoService(
       CoactivaDelegadoRepository delegados,
       CoactivaDelegadoOficinaRepository asignaciones,
       CoactivaOficinaRepository oficinas,
-      AuthorizationService authorization) {
+      AuthorizationService authorization,
+      @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.delegados = delegados;
     this.asignaciones = asignaciones;
     this.oficinas = oficinas;
     this.authorization = authorization;
+    this.zona = ZoneId.of(zonaHoraria);
   }
 
   @Transactional(readOnly = true)
@@ -81,7 +86,7 @@ public class CoactivaDelegadoService {
         CoactivaDelegado.create(principal.tenantId(), request.nombre().trim(), principal.userId());
     apply(delegado, request, principal.userId());
     delegados.save(delegado);
-    reemplazarOficinas(principal.tenantId(), delegado.getId(), request.oficinas());
+    reemplazarOficinas(principal.tenantId(), delegado.getId(), request.oficinas(), principal.userId());
     return toItem(delegado, codigosDe(principal.tenantId(), delegado.getId()));
   }
 
@@ -92,7 +97,7 @@ public class CoactivaDelegadoService {
     CoactivaDelegado delegado = require(principal.tenantId(), id);
     apply(delegado, request, principal.userId());
     if (request.oficinas() != null) {
-      reemplazarOficinas(principal.tenantId(), id, request.oficinas());
+      reemplazarOficinas(principal.tenantId(), id, request.oficinas(), principal.userId());
     }
     return toItem(delegado, codigosDe(principal.tenantId(), id));
   }
@@ -122,7 +127,12 @@ public class CoactivaDelegadoService {
     AuthPrincipal principal = AuthContext.require();
     CoactivaDelegado delegado = require(principal.tenantId(), id);
     delegado.softDelete(principal.userId());
-    asignaciones.deleteByDelegado(principal.tenantId(), id);
+    // Se cierran, no se borran: los informes de meses pasados siguen saliendo con este delegado.
+    LocalDate hoy = LocalDate.now(zona);
+    for (CoactivaDelegadoOficina row :
+        asignaciones.findByTenantIdAndDelegadoIdAndVigenteHastaIsNull(principal.tenantId(), id)) {
+      cerrar(row, hoy);
+    }
   }
 
   @Transactional
@@ -159,7 +169,7 @@ public class CoactivaDelegadoService {
       return Optional.empty();
     }
     List<UUID> ids =
-        asignaciones.findByOficina(tenantId, oficinaCodigo).stream()
+        asignaciones.findVigentes(tenantId, oficinaCodigo, fecha).stream()
             .map(CoactivaDelegadoOficina::getDelegadoId)
             .toList();
     if (ids.isEmpty()) {
@@ -266,7 +276,7 @@ public class CoactivaDelegadoService {
 
   private List<DelegadoItem> listDelegados(UUID tenantId) {
     Map<UUID, List<String>> porDelegado = new HashMap<>();
-    for (CoactivaDelegadoOficina row : asignaciones.findByTenantId(tenantId)) {
+    for (CoactivaDelegadoOficina row : asignaciones.findByTenantIdAndVigenteHastaIsNull(tenantId)) {
       porDelegado.computeIfAbsent(row.getDelegadoId(), k -> new ArrayList<>()).add(row.getOficinaCodigo());
     }
     return delegados.findByTenantIdAndDeletedAtIsNullOrderByNombreAsc(tenantId).stream()
@@ -275,20 +285,21 @@ public class CoactivaDelegadoService {
   }
 
   private List<String> codigosDe(UUID tenantId, UUID delegadoId) {
-    return asignaciones.findByTenantId(tenantId).stream()
-        .filter(row -> row.getDelegadoId().equals(delegadoId))
+    return asignaciones.findByTenantIdAndDelegadoIdAndVigenteHastaIsNull(tenantId, delegadoId).stream()
         .map(CoactivaDelegadoOficina::getOficinaCodigo)
         .sorted()
         .toList();
   }
 
-  private void reemplazarOficinas(UUID tenantId, UUID delegadoId, List<String> codigos) {
-    asignaciones.deleteByDelegado(tenantId, delegadoId);
-    asignaciones.flush();
-    if (codigos == null) {
-      return;
-    }
+  /**
+   * Deja abiertas exactamente las agencias pedidas, sin perder historia: la agencia que se quita se
+   * cierra al día anterior, la nueva se abre hoy y la que sigue no se toca.
+   */
+  private void reemplazarOficinas(UUID tenantId, UUID delegadoId, List<String> codigos, UUID usuario) {
     Set<String> unicos = new LinkedHashSet<>();
+    if (codigos == null) {
+      codigos = List.of();
+    }
     for (String codigo : codigos) {
       String normalized = normalizarCodigoOficina(codigo);
       if (normalized == null) {
@@ -300,8 +311,34 @@ public class CoactivaDelegadoService {
       }
       unicos.add(normalized);
     }
+    LocalDate hoy = LocalDate.now(zona);
+    Set<String> abiertas = new LinkedHashSet<>();
+    for (CoactivaDelegadoOficina row :
+        asignaciones.findByTenantIdAndDelegadoIdAndVigenteHastaIsNull(tenantId, delegadoId)) {
+      if (unicos.contains(row.getOficinaCodigo())) {
+        abiertas.add(row.getOficinaCodigo());
+      } else {
+        cerrar(row, hoy);
+      }
+    }
+    asignaciones.flush();
     for (String codigo : unicos) {
-      asignaciones.save(CoactivaDelegadoOficina.create(tenantId, delegadoId, codigo));
+      if (!abiertas.contains(codigo)) {
+        asignaciones.save(CoactivaDelegadoOficina.create(tenantId, delegadoId, codigo, hoy, usuario));
+      }
+    }
+  }
+
+  /**
+   * Cierra la asignación el día anterior a {@code hoy}. Si se abrió hoy (o se agendó a futuro) no
+   * llegó a regir: se borra, porque un cierre anterior a su inicio no tiene sentido.
+   */
+  private void cerrar(CoactivaDelegadoOficina row, LocalDate hoy) {
+    if (row.getVigenteDesde().isBefore(hoy)) {
+      row.cerrar(hoy.minusDays(1));
+      asignaciones.save(row);
+    } else {
+      asignaciones.delete(row);
     }
   }
 
