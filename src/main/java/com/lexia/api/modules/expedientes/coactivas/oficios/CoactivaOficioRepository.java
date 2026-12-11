@@ -34,22 +34,35 @@ public interface CoactivaOficioRepository extends JpaRepository<CoactivaOficio, 
       @Param("oficina") String oficina,
       @Param("revision") boolean revision);
 
-  /** Mayor secuencial guardado de un tipo y año (importado o no). */
+  /** Mayor secuencial vigente de un tipo y año. Null si no queda ninguno. */
   @Query(
-      "SELECT MAX(o.secuencial) FROM CoactivaOficio o WHERE o.tenantId = :tenantId AND o.tipo = :tipo AND o.anio = :anio")
+      """
+      SELECT MAX(o.secuencial) FROM CoactivaOficio o
+      WHERE o.tenantId = :tenantId AND o.tipo = :tipo AND o.anio = :anio AND o.deletedAt IS NULL
+      """)
   Integer maximoSecuencial(@Param("tenantId") UUID tenantId, @Param("tipo") String tipo, @Param("anio") int anio);
 
   /**
-   * Reserva el siguiente número de un tipo y año: una sola sentencia, así dos usuarios a la vez no se
-   * llevan el mismo. Arranca desde el mayor de lo ya guardado (lo importado incluido).
+   * Reserva el siguiente número de un tipo y año. El contador no se conserva: es el máximo de los
+   * oficios que siguen vigentes, o cero si no queda ninguno (esta reserva sale 1).
    */
   @Query(
       value =
           """
           INSERT INTO app.coactiva_oficio_secuencia AS s (tenant_id, tipo, anio, ultimo)
-          VALUES (:tenantId, :tipo, :anio, GREATEST(:minimo, 0) + 1)
+          SELECT :tenantId, :tipo, :anio,
+                 CASE WHEN COUNT(o.id) = 0 THEN 0 ELSE GREATEST(MAX(o.secuencial), :minimo) END + 1
+          FROM app.coactiva_oficio o
+          WHERE o.tenant_id = :tenantId AND o.tipo = :tipo AND o.anio = :anio
+            AND o.deleted_at IS NULL
           ON CONFLICT (tenant_id, tipo, anio)
-          DO UPDATE SET ultimo = GREATEST(s.ultimo, :minimo) + 1, actualizado_at = now()
+          DO UPDATE SET ultimo = (
+                  SELECT CASE WHEN COUNT(o.id) = 0 THEN 0 ELSE GREATEST(MAX(o.secuencial), :minimo) END + 1
+                  FROM app.coactiva_oficio o
+                  WHERE o.tenant_id = s.tenant_id AND o.tipo = s.tipo AND o.anio = s.anio
+                    AND o.deleted_at IS NULL
+              ),
+              actualizado_at = now()
           RETURNING ultimo
           """,
       nativeQuery = true)

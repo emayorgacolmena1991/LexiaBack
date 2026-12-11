@@ -277,7 +277,7 @@ public class CoactivaOficioService {
     UUID tenantId = AuthContext.require().tenantId();
     String t = tipo(tipo);
     int a = anio == null ? LocalDate.now(zona).getYear() : anio;
-    int ultimo = Math.max(valor(oficios.ultimoReservado(tenantId, t, a)), valor(oficios.maximoSecuencial(tenantId, t, a)));
+    int ultimo = valor(oficios.maximoSecuencial(tenantId, t, a));
     return new Siguiente(t, a, ultimo + 1, numero(tenantId, ultimo + 1, a, t));
   }
 

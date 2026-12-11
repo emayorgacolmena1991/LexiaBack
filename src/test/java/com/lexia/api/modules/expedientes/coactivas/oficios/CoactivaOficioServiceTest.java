@@ -72,6 +72,7 @@ class CoactivaOficioServiceTest {
     when(oficios.maximoSecuencial(tenant, "SEPS", 2026)).thenReturn(39);
     when(oficios.ultimoReservado(tenant, "SEPS", 2026)).thenReturn(12);
     var s = service.siguiente("seps", 2026);
+    verify(oficios, never()).ultimoReservado(any(), any(), anyInt());
     assertEquals(40, s.secuencial());
     assertEquals("0040-2026-ABCD-SEPS-BANCO X", s.numero());
   }
@@ -98,6 +99,16 @@ class CoactivaOficioServiceTest {
     verify(oficios).reservar(tenant, "SB", 2026, 39);
     assertEquals("0040-2026-MXBM-SB-BANECUADOR B.P.", creado.numero());
     assertEquals("LEXIA", creado.origen());
+  }
+
+  @Test
+  void sinOficiosElContadorVuelveACero() {
+    parametro(CoactivaOficioService.PARAM_SIGLAS, "MXBM");
+    parametro(CoactivaOficioService.PARAM_ENTIDAD, "BANECUADOR B.P.");
+    when(oficios.maximoSecuencial(tenant, "EMB", 2026)).thenReturn(null);
+    var s = service.siguiente("EMB", 2026);
+    assertEquals(1, s.secuencial());
+    assertEquals("0001-2026-MXBM-EMB-BANECUADOR B.P.", s.numero());
   }
 
   @Test
