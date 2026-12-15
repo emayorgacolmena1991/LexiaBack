@@ -137,10 +137,12 @@ class CotejoPostProcesoTest {
             new Dictamen("WITH_OBSERVATIONS", "r", List.of(iaFaltante)),
             "",
             List.of(),
-            List.of(requisito("cert_predial", "Predial")));
+            List.of(requisito("CERT_PREDIAL", "Predial")));
 
+    // La faltante de la IA se descarta; queda una sola, la de Java (origen JAVA).
     assertEquals(1, r.dictamen().observaciones().size());
-    assertEquals(0, r.javaObservaciones().size());
+    assertEquals(1, r.javaObservaciones().size());
+    assertEquals("FALTANTE_CERT_PREDIAL", r.dictamen().observaciones().get(0).codigo());
   }
 
   @Test

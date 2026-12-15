@@ -5,6 +5,7 @@ import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Observacio
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -41,6 +42,8 @@ public class ControlesCotejoJava {
   static final double AREA_MAX_RURAL_M2 = 10_000;
   static final double FACTOR_AVALUO_SALDO = 1.25;
   private static final Pattern DIEZ_DIGITOS = Pattern.compile("\\d{10}");
+  private static final Pattern NO_ALFANUM = Pattern.compile("[^A-Za-z0-9]");
+  static final int MIN_DIGITOS_PREFIJO = 6;
 
   private final ReglasCotejoService reglas;
   private final double sbu;
@@ -68,8 +71,7 @@ public class ControlesCotejoJava {
       out.addAll(cedulas(docs, activos.get(R04)));
     }
     if (activos.containsKey(R05)) {
-      out.addAll(coincidencias(docs, "claveCatastral", activos.get(R05)));
-      out.addAll(coincidencias(docs, "avaluo", activos.get(R05)));
+      out.addAll(claveCatastral(docs, activos.get(R05)));
     }
     if (activos.containsKey(R11)) {
       out.addAll(poderesSinRazon(docs, activos.get(R11)));
@@ -143,33 +145,90 @@ public class ControlesCotejoJava {
     return out;
   }
 
-  /** Mismo valor del campo en todos los documentos que lo traen; el primero es la referencia. */
-  private static List<Observacion> coincidencias(
-      List<DocumentoExtraido> docs, String campo, ReglasCotejoService.Regla regla) {
-    String referencia = null;
+  /**
+   * Clave catastral: la misma clave con otro formato no observa. Esquemas distintos (letras o
+   * segmentos muy distintos, p. ej. registral y municipal) los juzga la IA con R05. Una observación
+   * por caso: la primera clave que no coincide con la de referencia (el primer documento).
+   */
+  private static List<Observacion> claveCatastral(
+      List<DocumentoExtraido> docs, ReglasCotejoService.Regla regla) {
+    String refValor = null;
     String docRef = null;
-    List<Observacion> out = new ArrayList<>();
     for (DocumentoExtraido d : docs) {
-      String valor = texto(d.datosClave().get(campo));
+      String valor = claveValida(texto(d.datosClave().get("claveCatastral")));
       if (d.documentoId() == null || valor == null) {
         continue;
       }
-      if (referencia == null) {
-        referencia = valor;
+      if (refValor == null) {
+        refValor = valor;
         docRef = d.documentoId();
         continue;
       }
-      if (!referencia.equalsIgnoreCase(valor)) {
-        out.add(
-            observacion(
+      if (mismoEsquema(refValor, valor) && !mismaClave(refValor, valor)) {
+        return List.of(
+            observacionRevisar(
                 regla,
-                "El campo " + campo + " no coincide entre documentos.",
+                "La clave catastral no coincide entre documentos.",
                 d.documentoId(),
-                docRef == null ? List.of() : List.of(docRef),
-                campo + ": " + valor));
+                List.of(docRef),
+                "claveCatastral: " + refValor + " vs " + valor));
       }
     }
-    return out;
+    return List.of();
+  }
+
+  /** Clave sin separadores ni ceros a la izquierda de su bloque: solo dígitos y letras. */
+  static String claveNormalizada(String valor) {
+    return NO_ALFANUM.matcher(valor).replaceAll("").toUpperCase(Locale.ROOT).replaceFirst("^0+(?=.)", "");
+  }
+
+  /** Null si no es una clave: vacía, "NO REGISTRA" o "S/N". */
+  private static String claveValida(String valor) {
+    if (valor == null) {
+      return null;
+    }
+    String v = valor.trim().toUpperCase(Locale.ROOT);
+    if (v.contains("NO REGISTRA") || v.equals("S/N") || claveNormalizada(valor).isEmpty()) {
+      return null;
+    }
+    return valor;
+  }
+
+  /** Igual, o una es prefijo/sufijo de la otra (con al menos 6 dígitos, para no igualar claves cortas). */
+  private static boolean mismaClave(String a, String b) {
+    String na = claveNormalizada(a);
+    String nb = claveNormalizada(b);
+    if (na.equals(nb)) {
+      return true;
+    }
+    boolean aEsCorta = na.length() <= nb.length();
+    String corta = aEsCorta ? na : nb;
+    String larga = aEsCorta ? nb : na;
+    return corta.length() >= MIN_DIGITOS_PREFIJO
+        && (larga.startsWith(corta) || larga.endsWith(corta));
+  }
+
+  /** Mismo esquema: ambas con letras o sin letras, y con número de segmentos a menos de 3 de diferencia. */
+  private static boolean mismoEsquema(String a, String b) {
+    boolean letrasA = a.chars().anyMatch(Character::isLetter);
+    boolean letrasB = b.chars().anyMatch(Character::isLetter);
+    return letrasA == letrasB && Math.abs(segmentos(a) - segmentos(b)) < 3;
+  }
+
+  private static int segmentos(String valor) {
+    return (int) Arrays.stream(valor.trim().split("[^A-Za-z0-9]+")).filter(s -> !s.isEmpty()).count();
+  }
+
+  /** Observación para revisión humana: severidad MEDIUM fija, requiereRevision=true. */
+  private static Observacion observacionRevisar(
+      ReglasCotejoService.Regla regla,
+      String mensaje,
+      String documentoId,
+      List<String> relacionados,
+      String evidencia) {
+    return new Observacion(
+        regla.codigo(), "MEDIUM", mensaje, documentoId, relacionados, null, regla.codigo(),
+        evidencia, null, true);
   }
 
   /** Poder con más de un año de emisión sin ningún documento de razón de vigencia en el expediente. */

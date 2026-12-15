@@ -159,10 +159,8 @@ public class DocumentosExtraidosStore {
   private static DocOcr cabecera(
       String documentoId, int idx, Map<String, DocOcr> porId, List<DocOcr> cabeceras) {
     if (StringUtils.hasText(documentoId)) {
-      DocOcr hit = porId.get(documentoId.trim());
-      if (hit != null) {
-        return hit;
-      }
+      // Un id que la IA no devuelve no se reemplaza por la cabecera de la misma posición: otro PDF.
+      return porId.get(documentoId.trim());
     }
     return cabeceras != null && idx < cabeceras.size() ? cabeceras.get(idx) : null;
   }

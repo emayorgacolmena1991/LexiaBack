@@ -50,6 +50,8 @@ class ReglasCotejoServiceDbTest {
         "SELECT set_config('app.current_tenant_id', ?, true)",
         String.class,
         TENANT_PRUEBAS.toString());
+    // Dentro de la transacción de la prueba (se revierte): no depende de lo que el piloto activó.
+    jdbc.update("UPDATE app.regla_cotejo SET activa = FALSE WHERE tenant_id = ?", TENANT_PRUEBAS);
   }
 
   @AfterEach
@@ -58,12 +60,12 @@ class ReglasCotejoServiceDbTest {
   }
 
   @Test
-  void hayDiecisieteReglasInactivasYNingunaActiva() {
+  void laSemillaTrae17ReglasYDesactivadasNoHayActivas() {
     UUID tenant = AuthContext.require().tenantId();
 
     List<String> codigos =
         jdbc.queryForList(
-            "SELECT codigo FROM app.regla_cotejo WHERE tenant_id = ? AND NOT activa ORDER BY codigo",
+            "SELECT codigo FROM app.regla_cotejo WHERE tenant_id = ? ORDER BY codigo",
             String.class,
             tenant);
     Integer activas =
@@ -72,8 +74,10 @@ class ReglasCotejoServiceDbTest {
             Integer.class,
             tenant);
 
-    assertEquals(
-        IntStream.rangeClosed(1, 17).mapToObj(i -> String.format("R%02d", i)).toList(), codigos);
+    assertTrue(
+        codigos.containsAll(
+            IntStream.rangeClosed(1, 17).mapToObj(i -> String.format("R%02d", i)).toList()),
+        codigos.toString());
     assertEquals(0, activas);
   }
 

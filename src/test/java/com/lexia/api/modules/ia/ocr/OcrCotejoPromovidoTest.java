@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
+import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcrRepository;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorrador;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorradorStore;
 import com.lexia.api.modules.ia.ocr.OcrFlujoDtos.CotejoResponse;
@@ -50,7 +51,9 @@ class OcrCotejoPromovidoTest {
     AuthContext.set(new AuthPrincipal(UUID.randomUUID(), null, TENANT, null));
     documentos = mock(DocumentosExtraidosStore.class);
     borradores = mock(ExpedienteBorradorStore.class);
-    servicio = new OcrCotejoService(documentos, borradores, new ObjectMapper());
+    servicio =
+        new OcrCotejoService(
+            documentos, borradores, new ObjectMapper(), mock(DocumentoTextoOcrRepository.class));
   }
 
   @AfterEach

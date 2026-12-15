@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcr;
+import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcrRepository;
+import com.lexia.api.modules.expedientes.documentos.ExpedienteBorrador;
 import com.lexia.api.modules.expedientes.documentos.ExpedienteBorradorStore;
 import com.lexia.api.modules.expedientes.escrituracion.core.ProcesarExpedienteCompletoResult;
 import com.lexia.api.modules.ia.ocr.DocumentosExtraidosStore.DocumentoExtraidoDTO;
@@ -15,6 +18,8 @@ import com.lexia.api.modules.ia.ocr.OcrFlujoDtos.CotejoResumen;
 import com.lexia.api.modules.ia.ocr.OcrSessionCacheService.OcrFileResult;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -100,14 +105,17 @@ public class OcrCotejoService {
   private final DocumentosExtraidosStore documentos;
   private final ExpedienteBorradorStore borradores;
   private final ObjectMapper objectMapper;
+  private final DocumentoTextoOcrRepository textos;
 
   public OcrCotejoService(
       DocumentosExtraidosStore documentos,
       ExpedienteBorradorStore borradores,
-      ObjectMapper objectMapper) {
+      ObjectMapper objectMapper,
+      DocumentoTextoOcrRepository textos) {
     this.documentos = documentos;
     this.borradores = borradores;
     this.objectMapper = objectMapper;
+    this.textos = textos;
   }
 
   /**
@@ -132,10 +140,17 @@ public class OcrCotejoService {
     if (docs.isEmpty()) {
       docs = documentosBorrador(caso, tenantId);
     }
-    // Caso promovido desde un borrador: el estudio IA quedó en el borrador de origen (sessionId).
-    UUID origen = parseUuid(id);
-    if (docs.isEmpty() && origen != null && !origen.equals(caso)) {
-      docs = documentosBorrador(origen, tenantId);
+    // Caso promovido: se suman los documentos de su borrador de origen sin repetir el texto OCR.
+    UUID porSesion = parseUuid(id);
+    UUID origen =
+        borradores
+            .findByPromotedCaseId(caso, tenantId)
+            .map(ExpedienteBorrador::getId)
+            .orElse(porSesion == null || porSesion.equals(caso) ? null : porSesion);
+    if (origen != null) {
+      docs =
+          sumarSinRepetir(
+              docs, documentosBorrador(origen, tenantId), textoPorDocumento(tenantId, caso, origen));
     }
     SeccionesCotejo secciones = seccionesDesdeExtraccion(docs);
     if (secciones.sections().isEmpty()) {
@@ -159,6 +174,41 @@ public class OcrCotejoService {
             observacionGeneral),
         porCampos.comparaciones(),
         porCampos.grupos());
+  }
+
+  /** Docs del borrador que repiten el texto OCR de un doc del caso no se suman (mismo criterio que ocrDeVarios). */
+  static List<DocumentoExtraidoDTO> sumarSinRepetir(
+      List<DocumentoExtraidoDTO> delCaso,
+      List<DocumentoExtraidoDTO> delBorrador,
+      Map<String, String> textoPorDocumento) {
+    List<DocumentoExtraidoDTO> out = new ArrayList<>(delCaso);
+    Set<String> vistos = new HashSet<>();
+    for (DocumentoExtraidoDTO d : delCaso) {
+      String texto = textoPorDocumento.get(d.documentoId());
+      if (texto != null) {
+        vistos.add(texto);
+      }
+    }
+    for (DocumentoExtraidoDTO d : delBorrador) {
+      String texto = textoPorDocumento.get(d.documentoId());
+      if (texto == null || vistos.add(texto)) {
+        out.add(d);
+      }
+    }
+    return out;
+  }
+
+  /** Texto OCR por id de documento, de los expedientes indicados. */
+  private Map<String, String> textoPorDocumento(UUID tenantId, UUID... expedientes) {
+    Map<String, String> out = new HashMap<>();
+    for (UUID expediente : expedientes) {
+      for (DocumentoTextoOcr fila : textos.findByIdExpedienteOrderByCreatedAtAsc(expediente.toString())) {
+        if (fila != null && StringUtils.hasText(fila.getTextoOcr())) {
+          out.put(fila.getIdDocumento(), fila.getTextoOcr().trim());
+        }
+      }
+    }
+    return out;
   }
 
   private List<DocumentoExtraidoDTO> documentosBorrador(UUID caso, UUID tenantId) {

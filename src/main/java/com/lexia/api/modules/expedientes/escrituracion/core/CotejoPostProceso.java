@@ -4,11 +4,12 @@ import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Dictamen;
 import com.lexia.api.modules.expedientes.requisitos.RequisitosService.RequisitoAplicable;
 import com.lexia.api.modules.ia.llm.ProcesarExpedienteCompletoPayload.Observacion;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.util.StringUtils;
 
 /**
@@ -20,6 +21,8 @@ public final class CotejoPostProceso {
 
   private static final org.slf4j.Logger LOG =
       org.slf4j.LoggerFactory.getLogger(CotejoPostProceso.class);
+
+  private static final Pattern NUMERO_BUSCADO = Pattern.compile("número buscado (\\d+)");
 
   /** {@code javaObservaciones}: las que aportaron los controles JAVA (para marcar el origen). */
   public record Resultado(Dictamen dictamen, List<Observacion> javaObservaciones) {}
@@ -41,9 +44,34 @@ public final class CotejoPostProceso {
       String ocrText,
       List<Observacion> javaObs,
       List<RequisitoAplicable> faltantes) {
+    return aplicar(tenantId, dictamen, ocrText, javaObs, faltantes, Map.of());
+  }
+
+  /** {@code evidencias}: clave {@code TIPO|comparecienteId} → evidencia de un faltante por persona. */
+  public static Resultado aplicar(
+      UUID tenantId,
+      Dictamen dictamen,
+      String ocrText,
+      List<Observacion> javaObs,
+      List<RequisitoAplicable> faltantes,
+      Map<String, String> evidencias) {
     Dictamen verificado = EvidenciaCotejo.verificar(dictamen, ocrText, tenantId);
+    List<RequisitoAplicable> reqs = faltantes == null ? List.of() : faltantes;
+    List<Observacion> javaLista = new ArrayList<>(javaObs == null ? List.of() : javaObs);
+    for (RequisitoAplicable r : reqs) {
+      String tipo = r.tipo().trim();
+      String nombre = StringUtils.hasText(r.descripcion()) ? r.descripcion() : tipo;
+      // Faltante por persona: su evidencia dice qué número se buscó y revisa el caso.
+      boolean porPersona = r.comparecienteId() != null;
+      javaLista.add(
+          new Observacion(
+              "FALTANTE_" + tipo, "MEDIUM", "Falta documento requerido: " + nombre, null, List.of(),
+              tipo, "OTRA",
+              porPersona ? evidencias.get(tipo.toUpperCase(Locale.ROOT) + "|" + r.comparecienteId()) : null,
+              null, porPersona, Observacion.TIPO_FALTANTE));
+    }
     List<Observacion> todas = new ArrayList<>();
-    Set<String> tiposIa = new HashSet<>();
+    int descartadas = 0;
     for (Observacion o : verificado.observaciones()) {
       if (o == null) {
         continue;
@@ -52,31 +80,52 @@ public final class CotejoPostProceso {
         LOG.info("cotejo: observación descartada tipo={} regla={}", o.tipo(), o.regla());
         continue;
       }
+      if (Observacion.TIPO_FALTANTE.equalsIgnoreCase(o.tipo()) && cubreJava(o, reqs, evidencias)) {
+        descartadas++;
+        continue;
+      }
       boolean faltanteAlta =
           Observacion.TIPO_FALTANTE.equalsIgnoreCase(o.tipo())
               && "HIGH".equalsIgnoreCase(o.severidad());
       todas.add(faltanteAlta ? o.conSeveridad("MEDIUM") : o);
-      if (StringUtils.hasText(o.tipoDocumentoFaltante())) {
-        tiposIa.add(o.tipoDocumentoFaltante().trim().toUpperCase(Locale.ROOT));
-      }
     }
-    List<Observacion> javaLista = new ArrayList<>(javaObs == null ? List.of() : javaObs);
-    for (RequisitoAplicable r : faltantes == null ? List.<RequisitoAplicable>of() : faltantes) {
-      String tipo = r.tipo().trim();
-      if (tiposIa.contains(tipo.toUpperCase(Locale.ROOT))) {
-        continue;
-      }
-      String nombre = StringUtils.hasText(r.descripcion()) ? r.descripcion() : tipo;
-      javaLista.add(
-          new Observacion(
-              "FALTANTE_" + tipo, "MEDIUM", "Falta documento requerido: " + nombre, null, List.of(),
-              tipo, "OTRA", null, null, false, Observacion.TIPO_FALTANTE));
+    if (descartadas > 0) {
+      LOG.info("cotejo: faltantes de la IA descartadas por coincidir con Java={}", descartadas);
     }
     todas.addAll(javaLista);
     String estado = estadoFinal(verificado.estado(), todas);
     return new Resultado(
         new Dictamen(estado, verificado.resumen(), todas, verificado.validaciones()),
         List.copyOf(javaLista));
+  }
+
+  /**
+   * Faltante de la IA que Java ya reporta: mismo tipo y, si es por persona, el número buscado aparece
+   * en el texto de la IA (dígitos, con o sin separadores).
+   */
+  private static boolean cubreJava(
+      Observacion o, List<RequisitoAplicable> reqs, Map<String, String> evidencias) {
+    if (!StringUtils.hasText(o.tipoDocumentoFaltante())) {
+      return false;
+    }
+    String tipoIa = o.tipoDocumentoFaltante().trim().toUpperCase(Locale.ROOT);
+    String digitosIa =
+        ((o.mensaje() == null ? "" : o.mensaje()) + " " + (o.evidencia() == null ? "" : o.evidencia()))
+            .replaceAll("\\D", "");
+    for (RequisitoAplicable r : reqs) {
+      if (!tipoIa.equals(r.tipo().trim().toUpperCase(Locale.ROOT))) {
+        continue;
+      }
+      if (r.comparecienteId() == null) {
+        return true;
+      }
+      Matcher m = NUMERO_BUSCADO.matcher(
+          String.valueOf(evidencias.get(tipoIa + "|" + r.comparecienteId())));
+      if (m.find() && digitosIa.contains(m.group(1))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** VIGENCIA y FORMATO no son observaciones: las vigencias están en el panel. */

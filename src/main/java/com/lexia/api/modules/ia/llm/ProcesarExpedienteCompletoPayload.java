@@ -26,6 +26,11 @@ public record ProcesarExpedienteCompletoPayload(
         documentoId, su tipoDocumento, un resumen de 1-2 oraciones y datosClave (pares
         clave-valor: nombres, identificaciones, fechas, montos, linderos, registros). Usa solo
         datos de ese documento; no mezcles documentos ni inventes. Omite lo ilegible.
+        tipoDocumento es SIEMPRE un código de <tipos_documento> (no una descripción). Si un <documento>
+        trae varios documentos (PDF combinado), devuelve una entrada por cada uno, con el mismo
+        documentoId y su código; en cada uno, numeroIdentificacion es el de su titular. Si el
+        documento es de varias personas (cédulas o papeletas juntas), pon todas las
+        identificaciones en numeroIdentificacion separadas por " / ".
         Nombres canónicos de datosClave; úsalos cuando el dato exista: numeroIdentificacion,
         nombres, estadoCivil (admite UNION_DE_HECHO), fechaEmision y fechaVencimiento
         (yyyy-MM-dd), claveCatastral, avaluo (número sin símbolos), areaTerreno (m², número),
@@ -49,6 +54,8 @@ public record ProcesarExpedienteCompletoPayload(
         `tipoDocumentoFaltante` con un código de <tipos_documento>.
         Cada observación indica la regla que la origina; si no corresponde a ninguna, usa OTRA.
         Cuando una regla aplica, observa el hecho sin justificarlo ni restarle importancia.
+        Como FALTANTE reporta solo lo que una regla exige y no figura en REQUISITOS APLICABLES:
+        esa lista la verifica el sistema, no la repitas.
         Cada observación trae `tipo`: FALTANTE (falta un documento requerido), FONDO (discrepancia
         material entre documentos o con la regla), FORMATO (diferencia de forma: separadores,
         ceros, guiones) o VIGENCIA (fechas o plazos de certificados; el sistema los calcula).
@@ -99,6 +106,17 @@ public record ProcesarExpedienteCompletoPayload(
 
     public DatosExtraidos(Persona comprador, Persona vendedor, Inmueble inmueble) {
       this(comprador, vendedor, inmueble, null, null);
+    }
+
+    private static final org.slf4j.Logger LOG =
+        org.slf4j.LoggerFactory.getLogger(DatosExtraidos.class);
+
+    /** El LLM a veces devuelve texto donde va el objeto: se ignora con warn, sin otra llamada. */
+    @com.fasterxml.jackson.annotation.JsonCreator(
+        mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING)
+    static DatosExtraidos desdeTexto(String texto) {
+      LOG.warn("datosExtraidos llegó como texto ({} chars); se ignora", texto == null ? 0 : texto.length());
+      return new DatosExtraidos(null, null, null, null, null);
     }
 
     private static List<Persona> lista(List<Persona> lista, Persona una) {

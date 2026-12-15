@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService.RequisitoAplicable;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService.Resolucion;
 import com.lexia.api.modules.expedientes.caso.LegalCase;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcr;
@@ -235,6 +237,12 @@ public class IaAnalysisService {
         legalCase == null
             ? documentos.proyectar(extraidosLlm, cabeceras)
             : documentos.guardar(tenantId, expedienteId, extraidosLlm, cabeceras);
+    List<RequisitoAplicable> faltan =
+        faltantesObligatorios(
+            tenantId, expedienteId, legalCase != null, productCode, canton,
+            ext.payload().documentosExtraidos(), cabeceras, ocrText);
+    Map<String, String> ids =
+        legalCase != null ? identificacionesDelExpediente(tenantId, expedienteId) : Map.of();
     // Fase 3: evidencia que no está en el OCR de su documento se guarda marcada para revisión.
     Dictamen dictamen =
         CotejoPostProceso.aplicar(
@@ -245,9 +253,8 @@ public class IaAnalysisService {
                     ? List.of()
                     : controlesJava.evaluar(
                         tenantId, productCode, canton, condiciones, ext.payload().documentosExtraidos()),
-                faltantesObligatorios(
-                    tenantId, expedienteId, legalCase != null, productCode, canton,
-                    ext.payload().documentosExtraidos(), cabeceras))
+                faltan,
+                evidenciasPersona(faltan, ids, ext.payload().documentosExtraidos()))
             .dictamen();
     if (!pendientesPrevias.isEmpty()) {
       dictamen = fusionarDictamenRegularizacion(pendientesPrevias, dictamen);
@@ -955,17 +962,228 @@ public class IaAnalysisService {
           String productCode,
           String canton,
           List<DocumentoExtraido> extraidos,
-          List<DocOcr> cabeceras) {
+          List<DocOcr> cabeceras,
+          String ocrMarcado) {
     if (requisitosService == null) {
       return List.of();
     }
     var resolucion =
         requisitosService.resolverExpediente(tenantId, persistido ? expedienteId : null, productCode, canton);
-    return resolucion
-        .obligatoriosSinDocumento(tiposPresentes(cabeceras, extraidos, resolucion.requisitos()))
-        .stream()
+    Map<String, String> identificaciones =
+        persistido ? identificacionesDelExpediente(tenantId, expedienteId) : Map.of();
+    Set<String> porOcr = presenciaPorOcr(ocrMarcado, identificaciones);
+    return faltantes(resolucion, cabeceras, extraidos, identificaciones, porOcr).stream()
         .filter(r -> !esDelTramiteTipo(r.tipo()))
         .toList();
+  }
+
+  /** Id de compareciente → identificación (solo dígitos) de las personas del expediente. */
+  private Map<String, String> identificacionesDelExpediente(UUID tenantId, UUID expedienteId) {
+    var compSvc = comparecientes != null ? comparecientes.getIfAvailable() : null;
+    if (compSvc == null) {
+      return Map.of();
+    }
+    Map<String, String> out = new LinkedHashMap<>();
+    for (var c : compSvc.filas(tenantId, expedienteId)) {
+      String id = soloDigitos(c.getIdentificacion());
+      if (id != null) {
+        out.put(c.getId().toString(), id);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Obligatorios sin documento. Un requisito por persona se cumple con un documento de esa persona:
+   * su numeroIdentificacion coincide con la del compareciente. Si ningún documento de ese tipo trae
+   * número, cuenta el tipo presente (respuestas sin número).
+   */
+  static List<RequisitoAplicable> faltantes(
+      Resolucion resolucion,
+      List<DocOcr> cabeceras,
+      List<DocumentoExtraido> extraidos,
+      Map<String, String> identificaciones) {
+    return faltantes(resolucion, cabeceras, extraidos, identificaciones, Set.of());
+  }
+
+  /** {@code porOcr}: claves {@code TIPO|comparecienteId} halladas por el número en el OCR. */
+  static List<RequisitoAplicable> faltantes(
+      Resolucion resolucion,
+      List<DocOcr> cabeceras,
+      List<DocumentoExtraido> extraidos,
+      Map<String, String> identificaciones,
+      Set<String> porOcr) {
+    Set<String> globales = tiposPresentes(cabeceras, extraidos, resolucion.requisitos());
+    Set<String> porPersona = personasPresentes(extraidos, identificaciones, resolucion.requisitos());
+    Map<String, RequisitoAplicable> falta = new LinkedHashMap<>();
+    for (RequisitoAplicable r : resolucion.requisitos()) {
+      String tipo = r.tipo() == null ? null : r.tipo().trim().toUpperCase(Locale.ROOT);
+      if (!r.obligatorio() || !StringUtils.hasText(tipo)) {
+        continue;
+      }
+      boolean esPersona = r.comparecienteId() != null;
+      String clave = esPersona ? tipo + "|" + r.comparecienteId() : tipo;
+      boolean presente =
+          esPersona
+              ? porPersona.contains(clave)
+                  || porOcr.contains(clave)
+                  || (globales.contains(tipo) && !tieneNumero(tipo, extraidos))
+              : globales.contains(tipo);
+      if (!presente) {
+        // Dedupe por tipo + número: dos comparecientes con el mismo número son una sola persona.
+        String claveFalta = esPersona
+            ? tipo + "|" + identificaciones.getOrDefault(r.comparecienteId(), r.comparecienteId())
+            : tipo;
+        falta.putIfAbsent(claveFalta, r);
+      }
+    }
+    return List.copyOf(falta.values());
+  }
+
+  /** Claves {@code TIPO|comparecienteId} cubiertas por un documento con el número de esa persona. */
+  static Set<String> personasPresentes(
+      List<DocumentoExtraido> extraidos,
+      Map<String, String> identificaciones,
+      List<RequisitoAplicable> requisitos) {
+    Set<String> out = new LinkedHashSet<>();
+    if (extraidos == null || identificaciones == null || identificaciones.isEmpty()) {
+      return out;
+    }
+    for (DocumentoExtraido d : extraidos) {
+      Set<String> numeros = numerosDe(d);
+      for (Map.Entry<String, String> persona : identificaciones.entrySet()) {
+        if (!numeros.contains(persona.getValue())) {
+          continue;
+        }
+        for (RequisitoAplicable r : requisitos) {
+          if (r.tipo() != null
+              && persona.getKey().equals(r.comparecienteId())
+              && docMatches(r.tipo(), d)) {
+            out.add(r.tipo().trim().toUpperCase(Locale.ROOT) + "|" + persona.getKey());
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  private static boolean tieneNumero(String tipo, List<DocumentoExtraido> extraidos) {
+    return extraidos != null
+        && extraidos.stream().anyMatch(d -> !numerosDe(d).isEmpty() && docMatches(tipo, d));
+  }
+
+  /** Evidencia de cada faltante por persona: número buscado y tipos de documento que lo traen. */
+  static Map<String, String> evidenciasPersona(
+      List<RequisitoAplicable> faltan, Map<String, String> identificaciones, List<DocumentoExtraido> extraidos) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (RequisitoAplicable r : faltan) {
+      if (r.comparecienteId() == null || r.tipo() == null) {
+        continue;
+      }
+      String tipo = r.tipo().trim().toUpperCase(Locale.ROOT);
+      String numero = identificaciones == null ? null : identificaciones.get(r.comparecienteId());
+      String buscado =
+          numero == null
+              ? "el compareciente no tiene identificación registrada"
+              : "número buscado " + numero;
+      List<String> conNumero =
+          numero == null || extraidos == null
+              ? List.of()
+              : extraidos.stream()
+                  .filter(d -> numerosDe(d).contains(numero))
+                  .map(d -> String.valueOf(d.tipoDocumento()))
+                  .distinct()
+                  .toList();
+      out.put(
+          tipo + "|" + r.comparecienteId(),
+          "Falta " + tipo + " de la persona (" + buscado + "). Documentos con ese número: "
+              + (conNumero.isEmpty() ? "ninguno" : String.join(", ", conNumero)) + ".");
+    }
+    return out;
+  }
+
+  /** Código de tipo exacto; si la respuesta es vieja (etiqueta libre), coincidencia por palabras. */
+  private static boolean docMatches(String tipo, DocumentoExtraido d) {
+    if (!StringUtils.hasText(d.tipoDocumento())) {
+      return false;
+    }
+    String codigo = tipo.trim().toUpperCase(Locale.ROOT);
+    return codigo.equals(d.tipoDocumento().trim().toUpperCase(Locale.ROOT))
+        || coincide(codigo, palabras(d.tipoDocumento()));
+  }
+
+  /** Todas las identificaciones (10 o 13 dígitos) del campo: "A / B", "A, B", "A y B" o una sola. */
+  static Set<String> numerosDe(DocumentoExtraido d) {
+    Set<String> out = new LinkedHashSet<>();
+    Object valor = d.datosClave().get("numeroIdentificacion");
+    if (valor != null) {
+      Matcher m = NUMEROS_IDENTIFICACION.matcher(String.valueOf(valor));
+      while (m.find()) {
+        out.add(m.group());
+      }
+    }
+    return out;
+  }
+
+  private static final Pattern NUMEROS_IDENTIFICACION =
+      Pattern.compile("(?<!\\d)\\d{10}(?:\\d{3})?(?!\\d)");
+  private static final Pattern DOCUMENTO_OCR =
+      Pattern.compile("<documento id=\"([^\"]*)\"(?: tipo=\"([^\"]*)\")?[^>]*>([\\s\\S]*?)</documento>");
+  private static final Set<String> TIPOS_OCR_PERSONA = Set.of("CEDULA", "PAPELETA", "VOTACION");
+
+  /**
+   * Respaldo determinista de cédula y papeleta por persona: el número de identificación (con guiones
+   * o espacios) aparece en el OCR de un documento sin tipo, CEDULA o PAPELETA. "CERTIFICADO DE
+   * VOTACI…" cuenta como papeleta; "REPUBLICA DEL ECUADOR", "IDENTIFICACION" o "CEDULA" como cédula.
+   * Un PDF puede cubrir varias personas y ambos tipos.
+   */
+  static Set<String> presenciaPorOcr(String ocrMarcado, Map<String, String> identificaciones) {
+    Set<String> out = new LinkedHashSet<>();
+    if (!StringUtils.hasText(ocrMarcado) || identificaciones == null || identificaciones.isEmpty()) {
+      return out;
+    }
+    Matcher m = DOCUMENTO_OCR.matcher(ocrMarcado);
+    while (m.find()) {
+      String tipo = m.group(2) == null ? "" : m.group(2).trim().toUpperCase(Locale.ROOT);
+      if (StringUtils.hasText(tipo) && !TIPOS_OCR_PERSONA.contains(tipo)) {
+        continue;
+      }
+      String texto = sinTildes(m.group(3)).toUpperCase(Locale.ROOT);
+      boolean papeleta = texto.contains("CERTIFICADO DE VOTACI");
+      boolean cedula =
+          texto.contains("REPUBLICA DEL ECUADOR") || texto.contains("IDENTIFICACION") || texto.contains("CEDULA");
+      for (Map.Entry<String, String> persona : identificaciones.entrySet()) {
+        if (!contieneNumero(texto, persona.getValue())) {
+          continue;
+        }
+        if (papeleta) {
+          out.add("PAPELETA|" + persona.getKey());
+        }
+        if (cedula) {
+          out.add("CEDULA|" + persona.getKey());
+        }
+      }
+    }
+    return out;
+  }
+
+  /** El número aparece con separadores opcionales (espacios o guiones) entre sus dígitos. */
+  static boolean contieneNumero(String texto, String numero) {
+    String patron = String.join("[\\s-]*", numero.split(""));
+    return Pattern.compile(patron).matcher(texto).find();
+  }
+
+  private static String sinTildes(String texto) {
+    return java.text.Normalizer.normalize(texto, java.text.Normalizer.Form.NFD)
+        .replaceAll("\\p{M}", "");
+  }
+
+  private static String soloDigitos(String texto) {
+    if (!StringUtils.hasText(texto)) {
+      return null;
+    }
+    String digitos = texto.replaceAll("\\D", "");
+    return digitos.isEmpty() ? null : digitos;
   }
 
   /**
@@ -986,18 +1204,18 @@ public class IaAnalysisService {
           .map(t -> t.trim().toUpperCase(Locale.ROOT))
           .forEach(presentes::add);
     }
-    List<Set<String>> etiquetas = new ArrayList<>();
     if (extraidos != null) {
-      for (DocumentoExtraido d : extraidos) {
-        if (StringUtils.hasText(d.tipoDocumento())) {
-          etiquetas.add(palabras(d.tipoDocumento()));
+      // Código de <tipos_documento> primero; la etiqueta libre solo como respaldo (respuestas viejas).
+      extraidos.stream()
+          .filter(d -> StringUtils.hasText(d.tipoDocumento()))
+          .forEach(d -> presentes.add(d.tipoDocumento().trim().toUpperCase(Locale.ROOT)));
+      for (var requisito : requisitos) {
+        String codigo = requisito.tipo() == null ? null : requisito.tipo().trim().toUpperCase(Locale.ROOT);
+        if (codigo != null && !presentes.contains(codigo)
+            && extraidos.stream().anyMatch(d -> StringUtils.hasText(d.tipoDocumento())
+                && coincide(codigo, palabras(d.tipoDocumento())))) {
+          presentes.add(codigo);
         }
-      }
-    }
-    for (var requisito : requisitos) {
-      String codigo = requisito.tipo() == null ? null : requisito.tipo().trim().toUpperCase(Locale.ROOT);
-      if (codigo != null && !presentes.contains(codigo) && etiquetas.stream().anyMatch(e -> coincide(codigo, e))) {
-        presentes.add(codigo);
       }
     }
     return presentes;

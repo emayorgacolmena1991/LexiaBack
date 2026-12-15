@@ -127,6 +127,11 @@ public class ExpedienteCompletoLlmService {
     activas.addAll(
         reglas.activas(
             tenantId, code, canton, ReglasCotejoService.DECIDE_MIXTA, condicionesConfirmadas));
+    // Solo por condición y no confirmada: entran con "Aplica solo si…" para que la IA decida.
+    activas.addAll(
+        reglas.pendientesDeCondicion(tenantId, canton, ReglasCotejoService.DECIDE_IA, condicionesConfirmadas));
+    activas.addAll(
+        reglas.pendientesDeCondicion(tenantId, canton, ReglasCotejoService.DECIDE_MIXTA, condicionesConfirmadas));
     String reglasTexto =
         activas.stream()
             .map(r -> "- " + r.codigo() + " [" + r.severidadBase() + "]: " + textoParaIa(r.texto()))

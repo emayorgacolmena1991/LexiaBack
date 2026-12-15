@@ -129,6 +129,104 @@ class ControlesCotejoJavaTest {
   }
 
   @Test
+  void claveCatastralMismaConOtroFormatoNoObserva() {
+    activa("R05", "HIGH");
+
+    assertTrue(
+        evaluar(
+                List.of(
+                    doc("d1", "ESCRITURA", Map.of("claveCatastral", "035-0005-017-0-2-1-1")),
+                    doc("d2", "PREDIAL", Map.of("claveCatastral", "35-0005-017-0-2-1"))))
+            .isEmpty());
+  }
+
+  @Test
+  void claveCatastralConCerosYSinSeparadoresNoObserva() {
+    activa("R05", "HIGH");
+
+    assertTrue(
+        evaluar(
+                List.of(
+                    doc("d1", "ESCRITURA", Map.of("claveCatastral", "092150-04-04-57-032-000")),
+                    doc("d2", "PREDIAL", Map.of("claveCatastral", "092150040457032000"))))
+            .isEmpty());
+  }
+
+  @Test
+  void claveCatastralDeEsquemaDistintoNoObservaEnJava() {
+    activa("R05", "HIGH");
+
+    assertTrue(
+        evaluar(
+                List.of(
+                    doc("d1", "ESCRITURA", Map.of("claveCatastral", "AB-123-45")),
+                    doc("d2", "PREDIAL", Map.of("claveCatastral", "0901010100100100999"))))
+            .isEmpty());
+    assertTrue(
+        evaluar(
+                List.of(
+                    doc("d1", "ESCRITURA", Map.of("claveCatastral", "0901-010-100")),
+                    doc("d2", "PREDIAL", Map.of("claveCatastral", "09-01-01-01-00-10-0100"))))
+            .isEmpty());
+  }
+
+  @Test
+  void claveCatastralMismoEsquemaUnDigitoDistintoObservaMediumConValoresOriginales() {
+    activa("R05", "HIGH");
+
+    List<Observacion> obs =
+        evaluar(
+            List.of(
+                doc("d1", "HISTORIA_DOMINIO", Map.of("claveCatastral", "092150-04-04-57-032-000")),
+                doc("d2", "PREDIAL", Map.of("claveCatastral", "092150-04-04-57-032-001"))));
+
+    assertEquals(1, obs.size());
+    assertEquals("MEDIUM", obs.get(0).severidad());
+    assertTrue(obs.get(0).requiereRevision());
+    assertTrue(obs.get(0).evidencia().contains("092150-04-04-57-032-000"));
+    assertTrue(obs.get(0).evidencia().contains("092150-04-04-57-032-001"));
+  }
+
+  @Test
+  void claveCatastralNoRegistraSinValorONoObserva() {
+    activa("R05", "HIGH");
+
+    assertTrue(
+        evaluar(
+                List.of(
+                    doc("d1", "ESCRITURA", Map.of("claveCatastral", "0901010100100100000")),
+                    doc("d2", "PREDIAL", Map.of("claveCatastral", "NO REGISTRA")),
+                    doc("d3", "PREDIAL", Map.of("claveCatastral", "S/N"))))
+            .isEmpty());
+  }
+
+  @Test
+  void claveCatastralDistintaVariasVecesDaUnaSolaObservacion() {
+    activa("R05", "HIGH");
+
+    List<Observacion> obs =
+        evaluar(
+            List.of(
+                doc("d1", "ESCRITURA", Map.of("claveCatastral", "0901010100100100000")),
+                doc("d2", "PREDIAL", Map.of("claveCatastral", "0901010100100100111")),
+                doc("d3", "PREDIAL", Map.of("claveCatastral", "0901010100100100222"))));
+
+    assertEquals(1, obs.size());
+  }
+
+  @Test
+  void avaluoDistintoEntreDocumentosNoObservaR05() {
+    activa("R05", "HIGH");
+
+    assertTrue(
+        evaluar(
+                List.of(
+                    doc("d1", "ESCRITURA", Map.of("avaluo", "120000")),
+                    doc("d2", "AVALUO_MUNICIPAL", Map.of("avaluo", "90000"))))
+            .isEmpty());
+  }
+
+  @Test
   void poderDeMasDeUnAnoSinRazonDeVigenciaObserva() {
     activa("R11", "HIGH");
 
