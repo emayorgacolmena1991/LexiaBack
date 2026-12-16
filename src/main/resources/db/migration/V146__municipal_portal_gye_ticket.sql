@@ -1,4 +1,5 @@
 -- Portal municipal Alcabala (Guayaquil): credenciales por notaría y rastreo de tickets de pago.
+-- Versión Flyway V146 (antes V136 en develop): V136/V137 reservados para cotejo en BD compartida.
 
 CREATE TABLE control.municipal_portal_config (
     code                VARCHAR(64) PRIMARY KEY,
