@@ -2,6 +2,8 @@ package com.lexia.api.modules.expedientes.coactivas.delegados;
 
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.DelegadoItem;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.DelegadoRequest;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.NumeracionOficioItem;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.NumeracionOficioRequest;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaItem;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaRequest;
 import jakarta.validation.Valid;
@@ -60,5 +62,15 @@ public class CoactivaAdminController {
   @PostMapping("/oficinas")
   public OficinaItem guardarOficina(@Valid @RequestBody OficinaRequest request) {
     return service.guardarOficina(request);
+  }
+
+  @GetMapping("/oficios/numeracion")
+  public NumeracionOficioItem numeracionOficio() {
+    return service.numeracionOficio();
+  }
+
+  @PutMapping("/oficios/numeracion")
+  public NumeracionOficioItem guardarNumeracion(@Valid @RequestBody NumeracionOficioRequest request) {
+    return service.guardarNumeracionOficio(request);
   }
 }

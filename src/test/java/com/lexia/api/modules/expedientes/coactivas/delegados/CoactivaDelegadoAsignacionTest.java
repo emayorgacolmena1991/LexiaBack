@@ -15,6 +15,7 @@ import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.DelegadoRequest;
 import com.lexia.api.modules.identity.AuthorizationService;
+import com.lexia.api.modules.tenancy.TenantParameterService;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -50,7 +51,9 @@ class CoactivaDelegadoAsignacionTest {
         .thenReturn(Optional.of(mock(CoactivaOficina.class)));
     delegado = CoactivaDelegado.create(tenant, "Delegado Daule", usuario);
     when(delegados.findByIdAndTenantIdAndDeletedAtIsNull(delegado.getId(), tenant)).thenReturn(Optional.of(delegado));
-    service = new CoactivaDelegadoService(delegados, asignaciones, oficinas, mock(AuthorizationService.class), ZONA);
+    service =
+        new CoactivaDelegadoService(
+            delegados, asignaciones, oficinas, mock(AuthorizationService.class), mock(TenantParameterService.class), ZONA);
     AuthContext.set(new AuthPrincipal(usuario, null, tenant, null));
   }
 

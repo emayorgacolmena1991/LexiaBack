@@ -8,9 +8,13 @@ import com.lexia.api.modules.expedientes.coactivas.CoactivaTexto;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.CatalogosResponse;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.DelegadoItem;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.DelegadoRequest;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.NumeracionOficioItem;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.NumeracionOficioRequest;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaItem;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaRequest;
+import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioService;
 import com.lexia.api.modules.identity.AuthorizationService;
+import com.lexia.api.modules.tenancy.TenantParameterService;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -37,7 +41,10 @@ public class CoactivaDelegadoService {
   private final CoactivaDelegadoRepository delegados;
   private final CoactivaDelegadoOficinaRepository asignaciones;
   private final CoactivaOficinaRepository oficinas;
+  private static final int ENTIDAD_MAX = 80;
+
   private final AuthorizationService authorization;
+  private final TenantParameterService parametros;
   private final ZoneId zona;
 
   public CoactivaDelegadoService(
@@ -45,12 +52,34 @@ public class CoactivaDelegadoService {
       CoactivaDelegadoOficinaRepository asignaciones,
       CoactivaOficinaRepository oficinas,
       AuthorizationService authorization,
+      TenantParameterService parametros,
       @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.delegados = delegados;
     this.asignaciones = asignaciones;
     this.oficinas = oficinas;
     this.authorization = authorization;
+    this.parametros = parametros;
     this.zona = ZoneId.of(zonaHoraria);
+  }
+
+  @Transactional(readOnly = true)
+  public NumeracionOficioItem numeracionOficio() {
+    authorization.requirePermission(CoactivaPermisos.CONFIGURAR);
+    UUID tenantId = AuthContext.require().tenantId();
+    return new NumeracionOficioItem(
+        valorONull(tenantId, CoactivaOficioService.PARAM_SIGLAS),
+        valorONull(tenantId, CoactivaOficioService.PARAM_ENTIDAD));
+  }
+
+  @Transactional
+  public NumeracionOficioItem guardarNumeracionOficio(NumeracionOficioRequest request) {
+    authorization.requirePermission(CoactivaPermisos.CONFIGURAR);
+    UUID tenantId = AuthContext.require().tenantId();
+    String siglas = normalizarSiglas(request == null ? null : request.siglas());
+    String entidad = normalizarEntidad(request == null ? null : request.entidad());
+    parametros.setValue(tenantId, CoactivaOficioService.PARAM_SIGLAS, siglas);
+    parametros.setValue(tenantId, CoactivaOficioService.PARAM_ENTIDAD, entidad);
+    return new NumeracionOficioItem(siglas, entidad);
   }
 
   @Transactional(readOnly = true)
@@ -374,6 +403,34 @@ public class CoactivaDelegadoService {
     if (esDelegado) {
       throw ApiException.badRequest("El nombre de la oficina no puede ser el de un delegado.");
     }
+  }
+
+  private String valorONull(UUID tenantId, String clave) {
+    String valor = parametros.getValue(tenantId, clave, null);
+    if (valor == null || valor.isBlank()) {
+      return null;
+    }
+    return valor;
+  }
+
+  private static String normalizarSiglas(String siglas) {
+    String clean = siglas == null ? "" : siglas.trim().toUpperCase(Locale.ROOT);
+    if (!clean.matches("[A-Z0-9]{2,10}")) {
+      throw ApiException.badRequest(
+          "Las siglas del oficio deben tener de 2 a 10 letras o números, sin espacios ni guiones.");
+    }
+    return clean;
+  }
+
+  private static String normalizarEntidad(String entidad) {
+    String clean = entidad == null ? "" : entidad.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+    if (clean.isEmpty()) {
+      throw ApiException.badRequest("La entidad del oficio es obligatoria.");
+    }
+    if (clean.length() > ENTIDAD_MAX) {
+      throw ApiException.badRequest("La entidad del oficio no puede pasar de 80 caracteres.");
+    }
+    return clean;
   }
 
   private static String normalizarCodigoOficina(String codigo) {
