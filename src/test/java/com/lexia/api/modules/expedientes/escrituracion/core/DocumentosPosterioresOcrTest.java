@@ -115,7 +115,7 @@ class DocumentosPosterioresOcrTest {
     when(legalCase.getProductCode()).thenReturn("VIV_HIPOTECADA_BIESS");
     when(legalCases.findByIdAndTenantIdAndDeletedAtIsNull(CASO, TENANT))
         .thenReturn(Optional.of(legalCase));
-    when(llm.ejecutar(anyString(), anyString(), any(), any()))
+    when(llm.ejecutar(any(), anyString(), anyString(), any(), any(), any()))
         .thenReturn(
             new Ejecucion(
                 "biess.v1",
@@ -192,7 +192,7 @@ class DocumentosPosterioresOcrTest {
   private String textoEnviadoAlLlm(AnalysisRequestDTO request) {
     ia.analizarExpedienteConPromptProducto(CASO, request);
     ArgumentCaptor<String> enviado = ArgumentCaptor.forClass(String.class);
-    verify(llm).ejecutar(enviado.capture(), eq("VIV_HIPOTECADA_BIESS"), any(), any());
+    verify(llm).ejecutar(any(), enviado.capture(), eq("VIV_HIPOTECADA_BIESS"), any(), any(), any());
     return enviado.getValue();
   }
 

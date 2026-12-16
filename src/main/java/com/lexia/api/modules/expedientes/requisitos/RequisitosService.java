@@ -119,6 +119,18 @@ public class RequisitosService {
       return new Resolucion(productCode, canton, false, List.of(), List.of(), List.of());
     }
 
+    /** Obligatorios cuyo tipo no está entre los presentes (un requisito por tipo). */
+    public List<RequisitoAplicable> obligatoriosSinDocumento(Collection<String> tiposPresentes) {
+      Set<String> presentes = tiposPresentes == null ? Set.of() : new java.util.HashSet<>(tiposPresentes);
+      Map<String, RequisitoAplicable> faltan = new LinkedHashMap<>();
+      for (RequisitoAplicable r : requisitos) {
+        if (r.obligatorio() && StringUtils.hasText(r.tipo()) && !presentes.contains(r.tipo())) {
+          faltan.putIfAbsent(r.tipo(), r);
+        }
+      }
+      return List.copyOf(faltan.values());
+    }
+
     /** Lo que bloquea el avance (EJD.V1): obligatorio y esencial. */
     public List<RequisitoAplicable> esenciales() {
       return requisitos.stream().filter(r -> r.obligatorio() && r.esencial()).toList();

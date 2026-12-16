@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService.RequisitoAplicable;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService.Resolucion;
 import com.lexia.api.modules.expedientes.caso.LegalCase;
 import com.lexia.api.modules.expedientes.caso.LegalCaseRepository;
 import com.lexia.api.modules.expedientes.documentos.DocumentoTextoOcr;
@@ -56,8 +58,6 @@ public class IaAnalysisService {
   private static final Logger LOG = LoggerFactory.getLogger(IaAnalysisService.class);
   private static final Set<String> GRUPOS = Set.of("comprador", "vendedor", "inmueble");
   private static final String ID_CONSOLIDADO = "consolidado";
-  private static final Pattern OBS =
-      Pattern.compile("^\\[(HIGH|MEDIUM|LOW)]\\s+([^:]+):\\s*(.*)$");
   /** Líneas que la IA debe emitir en resumen para dar de baja una obs en regularización. */
   private static final Pattern RESUELTA_LINE =
       Pattern.compile("(?im)^\\s*\\[RESUELTA]\\s*([^:\\n]+?)\\s*(?::\\s*(.*))?$");
@@ -95,6 +95,14 @@ public class IaAnalysisService {
   void setRequisitosService(
       com.lexia.api.modules.expedientes.requisitos.RequisitosService requisitosService) {
     this.requisitosService = requisitosService;
+  }
+
+  /** Setter: controles deterministas (reglas JAVA/MIXTA) tras el cotejo; null en tests sin Spring. */
+  private com.lexia.api.modules.ia.llm.ControlesCotejoJava controlesJava;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void setControlesJava(com.lexia.api.modules.ia.llm.ControlesCotejoJava controlesJava) {
+    this.controlesJava = controlesJava;
   }
 
   public IaAnalysisService(
@@ -207,8 +215,11 @@ public class IaAnalysisService {
     List<TipoPermitidoDTO> tiposProducto = observacionesPorDocumento.tiposDelProducto(expedienteId.toString());
     ocrText = ocrText + contextoTipos(tiposProducto);
     String contextoExpediente =
-        buildContextoExpediente(tenantId, expedienteId, legalCase != null, productCode, canton);
-    Ejecucion ejecucion = llm.ejecutar(ocrText, productCode, canton, contextoExpediente);
+        buildContextoExpediente(
+            tenantId, expedienteId, legalCase != null, borrador, productCode, canton);
+    java.util.Set<String> condiciones = condicionesDelCaso(tenantId, expedienteId, legalCase != null);
+    Ejecucion ejecucion =
+        llm.ejecutar(tenantId, ocrText, productCode, canton, contextoExpediente, condiciones);
     ExtraccionExpedienteCompleto ext = ejecucion.extraccion();
     if (ext == null || ext.payload() == null || "ERROR".equals(ext.estado())) {
       throw new ApiException(
@@ -226,7 +237,25 @@ public class IaAnalysisService {
         legalCase == null
             ? documentos.proyectar(extraidosLlm, cabeceras)
             : documentos.guardar(tenantId, expedienteId, extraidosLlm, cabeceras);
-    Dictamen dictamen = ext.payload().dictamen();
+    List<RequisitoAplicable> faltan =
+        faltantesObligatorios(
+            tenantId, expedienteId, legalCase != null, productCode, canton,
+            ext.payload().documentosExtraidos(), cabeceras, ocrText);
+    Map<String, String> ids =
+        legalCase != null ? identificacionesDelExpediente(tenantId, expedienteId) : Map.of();
+    // Fase 3: evidencia que no está en el OCR de su documento se guarda marcada para revisión.
+    Dictamen dictamen =
+        CotejoPostProceso.aplicar(
+                tenantId,
+                ext.payload().dictamen(),
+                ocrText,
+                controlesJava == null
+                    ? List.of()
+                    : controlesJava.evaluar(
+                        tenantId, productCode, canton, condiciones, ext.payload().documentosExtraidos()),
+                faltan,
+                evidenciasPersona(faltan, ids, ext.payload().documentosExtraidos()))
+            .dictamen();
     if (!pendientesPrevias.isEmpty()) {
       dictamen = fusionarDictamenRegularizacion(pendientesPrevias, dictamen);
     }
@@ -284,6 +313,26 @@ public class IaAnalysisService {
     }
   }
 
+  /**
+   * Promoción: el estudio IA del borrador pasa al expediente, así el caso lo lee sin volver a llamar
+   * a la IA. Sin estudio en el borrador no hace nada. Sin archivo de escritura falla (no se pierde).
+   */
+  public void copiarEstudioDeBorrador(UUID tenantId, ExpedienteBorrador borrador, UUID caseId) {
+    ProcesarExpedienteCompletoResult estudio = readDraftStudy(borrador);
+    if (estudio == null || estudio.dictamen() == null) {
+      return;
+    }
+    WritingFile writingFile =
+        writingFiles
+            .findByCaseIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId)
+            .orElseThrow(
+                () ->
+                    ApiException.badRequest(
+                        "El expediente promovido no tiene archivo de escritura: no se copió el estudio IA."));
+    persistStudy(tenantId, writingFile, estudio.dictamen());
+    LOG.info("promocion: estudio IA del borrador {} copiado al caso {}", borrador.getId(), caseId);
+  }
+
   private ProcesarExpedienteCompletoResult loadCached(
       UUID expedienteId, UUID tenantId, WritingFile writingFile, String productCode) {
     return titleStudies
@@ -295,7 +344,7 @@ public class IaAnalysisService {
               for (TitleObservation row :
                   titleObservations.findByTitleStudyIdAndTenantIdOrderByCreatedAtAsc(
                       study.getId(), tenantId)) {
-                obs.add(parseObs(row.getDetail()));
+                obs.add(observacionDeFila(row));
               }
               return new ProcesarExpedienteCompletoResult(
                   expedienteId,
@@ -375,10 +424,14 @@ public class IaAnalysisService {
    * que elabora el estudio. La minuta de tercero sí la sube el abogado: se conserva. Solo por tipo.
    */
   static boolean esDelTramite(Observacion item) {
-    if (!StringUtils.hasText(item.tipoDocumentoFaltante())) {
+    return esDelTramiteTipo(item.tipoDocumentoFaltante());
+  }
+
+  public static boolean esDelTramiteTipo(String tipoFaltante) {
+    if (!StringUtils.hasText(tipoFaltante)) {
       return false;
     }
-    String tipo = item.tipoDocumentoFaltante().trim().toUpperCase(Locale.ROOT);
+    String tipo = tipoFaltante.trim().toUpperCase(Locale.ROOT);
     // La minuta de tercero la aporta la compañía: su falta sí es observación válida.
     if (tipo.equals("MINUTA_COMPRAVENTA_TERCERO")) {
       return false;
@@ -421,7 +474,11 @@ public class IaAnalysisService {
                 item.mensaje(),
                 item.documentoId(),
                 item.documentosRelacionados(),
-                item.tipoDocumentoFaltante()));
+                item.tipoDocumentoFaltante(),
+                item.regla(),
+                item.evidencia(),
+                item.confianza(),
+                item.revisar()));
       }
     }
     Set<String> tipos = new LinkedHashSet<>();
@@ -725,10 +782,16 @@ public class IaAnalysisService {
       candidates.add(request.sessionId().trim());
     }
     candidates.add(expedienteId.toString());
+    if (persistido) {
+      // Caso promovido: también sus documentos del borrador de origen (no se copiaron al caso).
+      borradores
+          .findByPromotedCaseId(expedienteId, AuthContext.require().tenantId())
+          .ifPresent(origen -> candidates.add(origen.getId().toString()));
+    }
 
     String marcado;
     if (persistido) {
-      marcado = ocrDesdeDb(candidates);
+      marcado = ocrDeVarios(candidates);
       if (!StringUtils.hasText(marcado)) {
         marcado = OcrExpedienteTexto.paraClaude(ocrCache, candidates);
       }
@@ -748,6 +811,36 @@ public class IaAnalysisService {
     }
     LOG.info("analizar-ia OCR caseId={} chars={}", expedienteId, marcado.length());
     return marcado;
+  }
+
+  /**
+   * Documentos de varios expedientes (caso y su borrador de origen) en un solo texto. Un mismo texto
+   * OCR no se repite aunque esté en ambos. "consolidado" solo si no hay ningún documento por archivo.
+   */
+  private String ocrDeVarios(List<String> ids) {
+    List<DocOcr> docs = new ArrayList<>();
+    DocOcr consolidado = null;
+    Set<String> textos = new java.util.HashSet<>();
+    for (String id : ids) {
+      if (!StringUtils.hasText(id)) {
+        continue;
+      }
+      for (DocumentoTextoOcr row : documentoTextoOcr.findByIdExpedienteOrderByCreatedAtAsc(id)) {
+        if (row == null || !StringUtils.hasText(row.getTextoOcr())) {
+          continue;
+        }
+        DocOcr doc = new DocOcr(row.getIdDocumento(), row.getTipoDocumento(), null, row.getTextoOcr());
+        if (ID_CONSOLIDADO.equals(row.getIdDocumento())) {
+          consolidado = consolidado == null ? doc : consolidado;
+        } else if (textos.add(row.getTextoOcr().trim())) {
+          docs.add(doc);
+        }
+      }
+    }
+    if (docs.isEmpty() && consolidado != null) {
+      docs.add(consolidado);
+    }
+    return OcrExpedienteTexto.documentos(docs);
   }
 
   private String ocrDesdeDb(List<String> ids) {
@@ -786,13 +879,21 @@ public class IaAnalysisService {
     return "";
   }
 
-  private static Observacion parseObs(String detail) {
-    String raw = detail == null ? "" : detail.trim();
-    Matcher m = OBS.matcher(raw);
-    if (m.matches()) {
-      return new Observacion(m.group(2).trim(), m.group(1), m.group(3).trim());
-    }
-    return new Observacion("OBS", "MEDIUM", raw);
+  /** Observación con el cotejo guardado (regla, evidencia, documento, faltante, revisión). */
+  private static Observacion observacionDeFila(TitleObservation row) {
+    ObservacionesCotejo.Parsed p = ObservacionesCotejo.parse(row.getDetail());
+    return new Observacion(
+        p.code(),
+        p.severidad(),
+        p.mensaje(),
+        row.getLegalDocumentId() == null ? null : row.getLegalDocumentId().toString(),
+        row.getDocumentosRelacionados().stream().map(UUID::toString).toList(),
+        row.getTipoDocumentoFaltante(),
+        row.getRegla(),
+        row.getEvidencia(),
+        row.getConfianza() == null ? null : row.getConfianza().doubleValue(),
+        row.isRequiereRevision(),
+        null);
   }
 
   private static Double parseDouble(String raw) {
@@ -841,15 +942,327 @@ public class IaAnalysisService {
     return null;
   }
 
-  private String buildContextoExpediente(
-      UUID tenantId, UUID expedienteId, boolean persistido, String productCode, String canton) {
+  /** Condiciones confirmadas del caso persistido; el borrador no tiene (no hay expedienteId). */
+  private java.util.Set<String> condicionesDelCaso(UUID tenantId, UUID expedienteId, boolean persistido) {
     if (!persistido || requisitosService == null) {
+      return java.util.Set.of();
+    }
+    return requisitosService.condicionesConfirmadas(tenantId, expedienteId);
+  }
+
+  /**
+   * Obligatorios del producto sin documento entre los tipos que la IA clasificó. Mismo cálculo que
+   * la alerta del masivo ({@code obligatoriosSinDocumento}); excluye minutas y mutuo del trámite.
+   */
+  private List<com.lexia.api.modules.expedientes.requisitos.RequisitosService.RequisitoAplicable>
+      faltantesObligatorios(
+          UUID tenantId,
+          UUID expedienteId,
+          boolean persistido,
+          String productCode,
+          String canton,
+          List<DocumentoExtraido> extraidos,
+          List<DocOcr> cabeceras,
+          String ocrMarcado) {
+    if (requisitosService == null) {
+      return List.of();
+    }
+    var resolucion =
+        requisitosService.resolverExpediente(tenantId, persistido ? expedienteId : null, productCode, canton);
+    Map<String, String> identificaciones =
+        persistido ? identificacionesDelExpediente(tenantId, expedienteId) : Map.of();
+    Set<String> porOcr = presenciaPorOcr(ocrMarcado, identificaciones);
+    return faltantes(resolucion, cabeceras, extraidos, identificaciones, porOcr).stream()
+        .filter(r -> !esDelTramiteTipo(r.tipo()))
+        .toList();
+  }
+
+  /** Id de compareciente → identificación (solo dígitos) de las personas del expediente. */
+  private Map<String, String> identificacionesDelExpediente(UUID tenantId, UUID expedienteId) {
+    var compSvc = comparecientes != null ? comparecientes.getIfAvailable() : null;
+    if (compSvc == null) {
+      return Map.of();
+    }
+    Map<String, String> out = new LinkedHashMap<>();
+    for (var c : compSvc.filas(tenantId, expedienteId)) {
+      String id = soloDigitos(c.getIdentificacion());
+      if (id != null) {
+        out.put(c.getId().toString(), id);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Obligatorios sin documento. Un requisito por persona se cumple con un documento de esa persona:
+   * su numeroIdentificacion coincide con la del compareciente. Si ningún documento de ese tipo trae
+   * número, cuenta el tipo presente (respuestas sin número).
+   */
+  static List<RequisitoAplicable> faltantes(
+      Resolucion resolucion,
+      List<DocOcr> cabeceras,
+      List<DocumentoExtraido> extraidos,
+      Map<String, String> identificaciones) {
+    return faltantes(resolucion, cabeceras, extraidos, identificaciones, Set.of());
+  }
+
+  /** {@code porOcr}: claves {@code TIPO|comparecienteId} halladas por el número en el OCR. */
+  static List<RequisitoAplicable> faltantes(
+      Resolucion resolucion,
+      List<DocOcr> cabeceras,
+      List<DocumentoExtraido> extraidos,
+      Map<String, String> identificaciones,
+      Set<String> porOcr) {
+    Set<String> globales = tiposPresentes(cabeceras, extraidos, resolucion.requisitos());
+    Set<String> porPersona = personasPresentes(extraidos, identificaciones, resolucion.requisitos());
+    Map<String, RequisitoAplicable> falta = new LinkedHashMap<>();
+    for (RequisitoAplicable r : resolucion.requisitos()) {
+      String tipo = r.tipo() == null ? null : r.tipo().trim().toUpperCase(Locale.ROOT);
+      if (!r.obligatorio() || !StringUtils.hasText(tipo)) {
+        continue;
+      }
+      boolean esPersona = r.comparecienteId() != null;
+      String clave = esPersona ? tipo + "|" + r.comparecienteId() : tipo;
+      boolean presente =
+          esPersona
+              ? porPersona.contains(clave)
+                  || porOcr.contains(clave)
+                  || (globales.contains(tipo) && !tieneNumero(tipo, extraidos))
+              : globales.contains(tipo);
+      if (!presente) {
+        // Dedupe por tipo + número: dos comparecientes con el mismo número son una sola persona.
+        String claveFalta = esPersona
+            ? tipo + "|" + identificaciones.getOrDefault(r.comparecienteId(), r.comparecienteId())
+            : tipo;
+        falta.putIfAbsent(claveFalta, r);
+      }
+    }
+    return List.copyOf(falta.values());
+  }
+
+  /** Claves {@code TIPO|comparecienteId} cubiertas por un documento con el número de esa persona. */
+  static Set<String> personasPresentes(
+      List<DocumentoExtraido> extraidos,
+      Map<String, String> identificaciones,
+      List<RequisitoAplicable> requisitos) {
+    Set<String> out = new LinkedHashSet<>();
+    if (extraidos == null || identificaciones == null || identificaciones.isEmpty()) {
+      return out;
+    }
+    for (DocumentoExtraido d : extraidos) {
+      Set<String> numeros = numerosDe(d);
+      for (Map.Entry<String, String> persona : identificaciones.entrySet()) {
+        if (!numeros.contains(persona.getValue())) {
+          continue;
+        }
+        for (RequisitoAplicable r : requisitos) {
+          if (r.tipo() != null
+              && persona.getKey().equals(r.comparecienteId())
+              && docMatches(r.tipo(), d)) {
+            out.add(r.tipo().trim().toUpperCase(Locale.ROOT) + "|" + persona.getKey());
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  private static boolean tieneNumero(String tipo, List<DocumentoExtraido> extraidos) {
+    return extraidos != null
+        && extraidos.stream().anyMatch(d -> !numerosDe(d).isEmpty() && docMatches(tipo, d));
+  }
+
+  /** Evidencia de cada faltante por persona: número buscado y tipos de documento que lo traen. */
+  static Map<String, String> evidenciasPersona(
+      List<RequisitoAplicable> faltan, Map<String, String> identificaciones, List<DocumentoExtraido> extraidos) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (RequisitoAplicable r : faltan) {
+      if (r.comparecienteId() == null || r.tipo() == null) {
+        continue;
+      }
+      String tipo = r.tipo().trim().toUpperCase(Locale.ROOT);
+      String numero = identificaciones == null ? null : identificaciones.get(r.comparecienteId());
+      String buscado =
+          numero == null
+              ? "el compareciente no tiene identificación registrada"
+              : "número buscado " + numero;
+      List<String> conNumero =
+          numero == null || extraidos == null
+              ? List.of()
+              : extraidos.stream()
+                  .filter(d -> numerosDe(d).contains(numero))
+                  .map(d -> String.valueOf(d.tipoDocumento()))
+                  .distinct()
+                  .toList();
+      out.put(
+          tipo + "|" + r.comparecienteId(),
+          "Falta " + tipo + " de la persona (" + buscado + "). Documentos con ese número: "
+              + (conNumero.isEmpty() ? "ninguno" : String.join(", ", conNumero)) + ".");
+    }
+    return out;
+  }
+
+  /** Código de tipo exacto; si la respuesta es vieja (etiqueta libre), coincidencia por palabras. */
+  private static boolean docMatches(String tipo, DocumentoExtraido d) {
+    if (!StringUtils.hasText(d.tipoDocumento())) {
+      return false;
+    }
+    String codigo = tipo.trim().toUpperCase(Locale.ROOT);
+    return codigo.equals(d.tipoDocumento().trim().toUpperCase(Locale.ROOT))
+        || coincide(codigo, palabras(d.tipoDocumento()));
+  }
+
+  /** Todas las identificaciones (10 o 13 dígitos) del campo: "A / B", "A, B", "A y B" o una sola. */
+  static Set<String> numerosDe(DocumentoExtraido d) {
+    Set<String> out = new LinkedHashSet<>();
+    Object valor = d.datosClave().get("numeroIdentificacion");
+    if (valor != null) {
+      Matcher m = NUMEROS_IDENTIFICACION.matcher(String.valueOf(valor));
+      while (m.find()) {
+        out.add(m.group());
+      }
+    }
+    return out;
+  }
+
+  private static final Pattern NUMEROS_IDENTIFICACION =
+      Pattern.compile("(?<!\\d)\\d{10}(?:\\d{3})?(?!\\d)");
+  private static final Pattern DOCUMENTO_OCR =
+      Pattern.compile("<documento id=\"([^\"]*)\"(?: tipo=\"([^\"]*)\")?[^>]*>([\\s\\S]*?)</documento>");
+  private static final Set<String> TIPOS_OCR_PERSONA = Set.of("CEDULA", "PAPELETA", "VOTACION");
+
+  /**
+   * Respaldo determinista de cédula y papeleta por persona: el número de identificación (con guiones
+   * o espacios) aparece en el OCR de un documento sin tipo, CEDULA o PAPELETA. "CERTIFICADO DE
+   * VOTACI…" cuenta como papeleta; "REPUBLICA DEL ECUADOR", "IDENTIFICACION" o "CEDULA" como cédula.
+   * Un PDF puede cubrir varias personas y ambos tipos.
+   */
+  static Set<String> presenciaPorOcr(String ocrMarcado, Map<String, String> identificaciones) {
+    Set<String> out = new LinkedHashSet<>();
+    if (!StringUtils.hasText(ocrMarcado) || identificaciones == null || identificaciones.isEmpty()) {
+      return out;
+    }
+    Matcher m = DOCUMENTO_OCR.matcher(ocrMarcado);
+    while (m.find()) {
+      String tipo = m.group(2) == null ? "" : m.group(2).trim().toUpperCase(Locale.ROOT);
+      if (StringUtils.hasText(tipo) && !TIPOS_OCR_PERSONA.contains(tipo)) {
+        continue;
+      }
+      String texto = sinTildes(m.group(3)).toUpperCase(Locale.ROOT);
+      boolean papeleta = texto.contains("CERTIFICADO DE VOTACI");
+      boolean cedula =
+          texto.contains("REPUBLICA DEL ECUADOR") || texto.contains("IDENTIFICACION") || texto.contains("CEDULA");
+      for (Map.Entry<String, String> persona : identificaciones.entrySet()) {
+        if (!contieneNumero(texto, persona.getValue())) {
+          continue;
+        }
+        if (papeleta) {
+          out.add("PAPELETA|" + persona.getKey());
+        }
+        if (cedula) {
+          out.add("CEDULA|" + persona.getKey());
+        }
+      }
+    }
+    return out;
+  }
+
+  /** El número aparece con separadores opcionales (espacios o guiones) entre sus dígitos. */
+  static boolean contieneNumero(String texto, String numero) {
+    String patron = String.join("[\\s-]*", numero.split(""));
+    return Pattern.compile(patron).matcher(texto).find();
+  }
+
+  private static String sinTildes(String texto) {
+    return java.text.Normalizer.normalize(texto, java.text.Normalizer.Form.NFD)
+        .replaceAll("\\p{M}", "");
+  }
+
+  private static String soloDigitos(String texto) {
+    if (!StringUtils.hasText(texto)) {
+      return null;
+    }
+    String digitos = texto.replaceAll("\\D", "");
+    return digitos.isEmpty() ? null : digitos;
+  }
+
+  /**
+   * Tipos de requisito que cuentan como presentes: el tipo del OCR de cada documento enviado a la IA
+   * (cabecera {@code tipo}) y los que la IA identificó en {@code documentosExtraidos}. Un archivo
+   * combinado trae varios documentos en una sola etiqueta ("CÉDULA + HISTORIA_DOMINIO"): cada código
+   * del requisito que aparece en la etiqueta cuenta como presente.
+   */
+  static Set<String> tiposPresentes(
+      List<DocOcr> cabeceras,
+      List<DocumentoExtraido> extraidos,
+      List<com.lexia.api.modules.expedientes.requisitos.RequisitosService.RequisitoAplicable> requisitos) {
+    Set<String> presentes = new LinkedHashSet<>();
+    if (cabeceras != null) {
+      cabeceras.stream()
+          .map(DocOcr::tipo)
+          .filter(StringUtils::hasText)
+          .map(t -> t.trim().toUpperCase(Locale.ROOT))
+          .forEach(presentes::add);
+    }
+    if (extraidos != null) {
+      // Código de <tipos_documento> primero; la etiqueta libre solo como respaldo (respuestas viejas).
+      extraidos.stream()
+          .filter(d -> StringUtils.hasText(d.tipoDocumento()))
+          .forEach(d -> presentes.add(d.tipoDocumento().trim().toUpperCase(Locale.ROOT)));
+      for (var requisito : requisitos) {
+        String codigo = requisito.tipo() == null ? null : requisito.tipo().trim().toUpperCase(Locale.ROOT);
+        if (codigo != null && !presentes.contains(codigo)
+            && extraidos.stream().anyMatch(d -> StringUtils.hasText(d.tipoDocumento())
+                && coincide(codigo, palabras(d.tipoDocumento())))) {
+          presentes.add(codigo);
+        }
+      }
+    }
+    return presentes;
+  }
+
+  /** Sinónimos de la etiqueta de la IA para un código de requisito (solo los inequívocos). */
+  private static final Map<String, Set<String>> SINONIMOS_TIPO = Map.of("PAPELETA", Set.of("VOTACION"));
+
+  /** El código cuenta si todas sus palabras están en la etiqueta, o si aparece un sinónimo. */
+  static boolean coincide(String codigo, Set<String> palabras) {
+    if (SINONIMOS_TIPO.getOrDefault(codigo, Set.of()).stream().anyMatch(palabras::contains)) {
+      return true;
+    }
+    return java.util.Arrays.stream(codigo.split("_")).allMatch(palabras::contains);
+  }
+
+  /** Palabras en mayúscula sin tildes: "CÉDULA + HISTORIA_DOMINIO" → {CEDULA, HISTORIA, DOMINIO}. */
+  private static Set<String> palabras(String etiqueta) {
+    String sinTildes =
+        java.text.Normalizer.normalize(etiqueta, java.text.Normalizer.Form.NFD)
+            .replaceAll("\\p{M}", "")
+            .toUpperCase(Locale.ROOT);
+    Set<String> out = new LinkedHashSet<>();
+    for (String p : sinTildes.split("[^A-Z0-9]+")) {
+      if (!p.isEmpty()) {
+        out.add(p);
+      }
+    }
+    return out;
+  }
+
+  private String buildContextoExpediente(
+      UUID tenantId,
+      UUID expedienteId,
+      boolean persistido,
+      ExpedienteBorrador borrador,
+      String productCode,
+      String canton) {
+    if (requisitosService == null) {
       return "";
     }
     try {
       StringBuilder sb = new StringBuilder();
+      // Borrador: sin expedienteId, así no se leen condiciones de otro registro.
       var resolucion =
-          requisitosService.resolverExpediente(tenantId, expedienteId, productCode, canton);
+          requisitosService.resolverExpediente(
+              tenantId, persistido ? expedienteId : null, productCode, canton);
       var reqs = resolucion.requisitos();
       if (!reqs.isEmpty()) {
         sb.append("REQUISITOS APLICABLES:\n");
@@ -857,31 +1270,67 @@ public class IaAnalysisService {
           if (!r.obligatorio()) continue;
           sb.append("- ").append(r.tipo());
           if (r.esencial()) sb.append(" [ESENCIAL]");
+          if (r.maxValidityDays() > 0) {
+            sb.append(" (vigencia ").append(r.maxValidityDays()).append(" días)");
+          }
           if (StringUtils.hasText(r.descripcion())) sb.append(": ").append(r.descripcion());
           sb.append("\n");
         }
       }
-      var compSvc = comparecientes != null ? comparecientes.getIfAvailable() : null;
-      if (compSvc != null) {
-        List<com.lexia.api.modules.expedientes.comparecientes.Compareciente> filas =
-            compSvc.filas(tenantId, expedienteId);
-        if (!filas.isEmpty()) {
-          sb.append("COMPARECIENTES:\n");
-          for (var c : filas) {
-            sb.append("- ").append(c.getNombres());
-            if (StringUtils.hasText(c.getIdentificacion())) {
-              sb.append(" (").append(c.getIdentificacion()).append(")");
-            }
-            if (c.getParte() != null) sb.append(" parte=").append(c.getParte());
-            if (c.getRol() != null) sb.append(" rol=").append(c.getRol());
-            sb.append("\n");
-          }
-        }
+      List<String> filas =
+          persistido ? comparecientesDeExpediente(tenantId, expedienteId) : comparecientesDeBorrador(borrador);
+      if (!filas.isEmpty()) {
+        sb.append("COMPARECIENTES:\n");
+        filas.forEach(f -> sb.append(f).append("\n"));
       }
       return sb.toString().trim();
     } catch (Exception e) {
       LOG.warn("buildContextoExpediente: {}", e.getMessage());
       return "";
+    }
+  }
+
+  private List<String> comparecientesDeExpediente(UUID tenantId, UUID expedienteId) {
+    var compSvc = comparecientes != null ? comparecientes.getIfAvailable() : null;
+    if (compSvc == null) {
+      return List.of();
+    }
+    List<String> out = new ArrayList<>();
+    for (var c : compSvc.filas(tenantId, expedienteId)) {
+      StringBuilder fila = new StringBuilder("- ").append(c.getNombres());
+      if (StringUtils.hasText(c.getIdentificacion())) {
+        fila.append(" (").append(c.getIdentificacion()).append(")");
+      }
+      if (c.getParte() != null) fila.append(" parte=").append(c.getParte());
+      if (c.getRol() != null) fila.append(" rol=").append(c.getRol());
+      out.add(fila.toString());
+    }
+    return out;
+  }
+
+  /** Partes del último estudio guardado en el borrador; vacío si aún no hubo análisis. */
+  private List<String> comparecientesDeBorrador(ExpedienteBorrador borrador) {
+    if (borrador == null || !StringUtils.hasText(borrador.getDatosExtraidos())) {
+      return List.of();
+    }
+    try {
+      var previo =
+          objectMapper.readValue(borrador.getDatosExtraidos(), ProcesarExpedienteCompletoResult.class);
+      var datos = previo.datosExtraidos();
+      if (datos == null) {
+        return List.of();
+      }
+      List<String> out = new ArrayList<>();
+      for (var p : datos.compradores()) {
+        out.add("- " + p.nombres() + (p.cedula() == null ? "" : " (" + p.cedula() + ")") + " parte=COMPRADOR");
+      }
+      for (var p : datos.vendedores()) {
+        out.add("- " + p.nombres() + (p.cedula() == null ? "" : " (" + p.cedula() + ")") + " parte=VENDEDOR");
+      }
+      return out;
+    } catch (JsonProcessingException e) {
+      LOG.warn("contexto borrador id={} estudio previo ilegible", borrador.getId());
+      return List.of();
     }
   }
 }

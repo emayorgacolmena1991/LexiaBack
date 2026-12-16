@@ -1694,15 +1694,11 @@ public class IngestaMasivaEscrituracionService {
       List<String> faltan = new ArrayList<>();
       var resolucion =
           productos.resolverRequisitos(tenantId, fila.expedienteId, fila.productCode, fila.canton);
-      for (var requisito : resolucion.requisitos()) {
-        if (requisito.obligatorio()
-            && StringUtils.hasText(requisito.tipo())
-            && !presentes.contains(requisito.tipo())) {
-          String nombre =
-              StringUtils.hasText(requisito.descripcion()) ? requisito.descripcion() : requisito.tipo();
-          if (!faltan.contains(nombre)) {
-            faltan.add(nombre);
-          }
+      for (var requisito : resolucion.obligatoriosSinDocumento(presentes)) {
+        String nombre =
+            StringUtils.hasText(requisito.descripcion()) ? requisito.descripcion() : requisito.tipo();
+        if (!faltan.contains(nombre)) {
+          faltan.add(nombre);
         }
       }
       return faltan;
@@ -2309,6 +2305,30 @@ public class IngestaMasivaEscrituracionService {
     return (int) Math.round(Math.max(0, Math.min(100, valor)));
   }
 
+  /**
+   * Fase 4: color del estudio IA (dictamen), separado del semáforo de OCR. Sin análisis = GRIS.
+   */
+  static String estudioDe(String iaEstado, String iaResumen) {
+    if (!"COMPLETADO".equals(iaEstado) || iaResumen == null) {
+      return "GRIS";
+    }
+    return switch (iaResumen) {
+      case "APPROVED" -> "VERDE";
+      case "WITH_OBSERVATIONS" -> "NARANJA";
+      case "REJECTED" -> "ROJO";
+      default -> "GRIS";
+    };
+  }
+
+  private static int indiceEstudio(String color) {
+    return switch (color) {
+      case "VERDE" -> 0;
+      case "NARANJA" -> 1;
+      case "ROJO" -> 2;
+      default -> 3;
+    };
+  }
+
   private static String semaforoDe(boolean error, boolean legible, int confianza) {
     if (error || !legible || confianza < 70) {
       return "ROJO";
@@ -2432,6 +2452,7 @@ public class IngestaMasivaEscrituracionService {
       int naranjas = 0;
       int rojos = 0;
       int listas = 0;
+      int[] estudio = new int[4]; // VERDE, NARANJA, ROJO, GRIS
       List<FilaStatus> estados = new ArrayList<>();
       for (Fila fila : filas) {
         synchronized (fila) {
@@ -2444,6 +2465,7 @@ public class IngestaMasivaEscrituracionService {
           } else if ("ROJO".equals(fila.semaforo)) {
             rojos++;
           }
+          estudio[indiceEstudio(estudioDe(fila.iaEstado, fila.iaResumen))]++;
           estados.add(fila.status());
         }
       }
@@ -2458,7 +2480,11 @@ public class IngestaMasivaEscrituracionService {
           cotejoHabilitado(),
           estados,
           encolados,
-          iaEncolados);
+          iaEncolados,
+          estudio[0],
+          estudio[1],
+          estudio[2],
+          estudio[3]);
     }
   }
 
@@ -2577,6 +2603,7 @@ public class IngestaMasivaEscrituracionService {
           observaciones,
           iaEstado,
           iaResumen,
+          estudioDe(iaEstado, iaResumen),
           items,
           inicioMs,
           ocrDuracionMs,

@@ -55,6 +55,7 @@ class CaseStageTransitionServiceTest {
   @Mock private EjdGateEvaluationService gateEvaluation;
   @Mock private EjdConnectorDispatchService connectorDispatch;
   @Mock private BorradorPromocionService promocion;
+  @Mock private EvaluacionHuella evaluacionHuella;
 
   @InjectMocks private CaseStageTransitionService transitionService;
 

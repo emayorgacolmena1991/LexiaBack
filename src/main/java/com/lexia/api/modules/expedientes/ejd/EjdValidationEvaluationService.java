@@ -1,14 +1,17 @@
 package com.lexia.api.modules.expedientes.ejd;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,6 +22,7 @@ import com.lexia.api.modules.expedientes.caso.CaseValidationRepository;
 import com.lexia.api.modules.expedientes.caso.CaseWorkflowTypes;
 import com.lexia.api.modules.expedientes.documentos.DocumentRequirement;
 import com.lexia.api.modules.expedientes.documentos.DocumentRequirementRepository;
+import com.lexia.api.modules.expedientes.documentos.DocumentVersion;
 import com.lexia.api.modules.expedientes.documentos.DocumentVersionRepository;
 import com.lexia.api.modules.expedientes.ecd.EcdDocumentReq;
 import com.lexia.api.modules.expedientes.ecd.EcdDocumentReqRepository;
@@ -113,17 +117,91 @@ public class EjdValidationEvaluationService {
     this.requisitosService = requisitos;
   }
 
+  /**
+   * Datos del caso que usan las reglas y el gate G-001, cargados una vez por request. Cada valor
+   * derivado (resolución de requisitos, cantón, observaciones, snapshot del gate) se calcula la
+   * primera vez que se pide y se reutiliza: no cambia con cuántos documentos tenga el caso.
+   */
+  public static final class DatosEvaluacion {
+    private final List<LegalDocument> documentos;
+    private final Map<UUID, DocumentVersion> ultimaVersion;
+    private final List<ExtractedData> extraidos;
+    private final Map<String, Object> derivados = new HashMap<>();
+
+    DatosEvaluacion(
+        List<LegalDocument> documentos,
+        Map<UUID, DocumentVersion> ultimaVersion,
+        List<ExtractedData> extraidos) {
+      this.documentos = documentos;
+      this.ultimaVersion = ultimaVersion;
+      this.extraidos = extraidos;
+    }
+
+    /** Documentos vivos del caso, en el mismo orden que la consulta por caso (updatedAt desc). */
+    public List<LegalDocument> documentos() {
+      return documentos;
+    }
+
+    /** Última versión (versionNo mayor) por id de documento; sin entrada si el documento no tiene versión. */
+    public Map<UUID, DocumentVersion> ultimaVersion() {
+      return ultimaVersion;
+    }
+
+    public List<ExtractedData> extraidos() {
+      return extraidos;
+    }
+
+    @SuppressWarnings("unchecked")
+    <T> T derivado(String clave, Supplier<T> calcular) {
+      if (!derivados.containsKey(clave)) {
+        derivados.put(clave, calcular.get());
+      }
+      return (T) derivados.get(clave);
+    }
+  }
+
+  /** Carga, en consultas por caso (no por documento ni por regla), lo que comparten V1–V6 y G-001. */
+  public DatosEvaluacion cargarDatos(LegalCase legalCase) {
+    UUID tenantId = legalCase.getTenantId();
+    UUID caseId = legalCase.getId();
+    List<LegalDocument> docs =
+        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(caseId, tenantId);
+    Map<UUID, DocumentVersion> ultima = new HashMap<>();
+    List<UUID> ids = docs.stream().map(LegalDocument::getId).toList();
+    if (!ids.isEmpty()) {
+      // Orden versionNo DESC: la primera versión de cada documento es la última.
+      for (DocumentVersion version :
+          documentVersions.findByDocumentIdInAndTenantIdOrderByVersionNoDesc(ids, tenantId)) {
+        ultima.putIfAbsent(version.getDocumentId(), version);
+      }
+    }
+    List<ExtractedData> extraidos =
+        extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(caseId, tenantId);
+    return new DatosEvaluacion(docs, ultima, extraidos);
+  }
+
+  private static boolean debeEvaluar(LegalCase legalCase) {
+    return legalCase != null
+        && CaseWorkflowTypes.isOrchestrated(legalCase.getCaseType())
+        && legalCase.getProcessDefinitionId() != null;
+  }
+
   @Transactional
   public void refreshForCase(LegalCase legalCase) {
-    if (legalCase == null || !CaseWorkflowTypes.isOrchestrated(legalCase.getCaseType())) {
+    if (!debeEvaluar(legalCase)) {
+      return;
+    }
+    refreshForCase(legalCase, cargarDatos(legalCase));
+  }
+
+  @Transactional
+  public void refreshForCase(LegalCase legalCase, DatosEvaluacion datos) {
+    if (!debeEvaluar(legalCase)) {
       return;
     }
     UUID tenantId = legalCase.getTenantId();
     UUID caseId = legalCase.getId();
     UUID processId = legalCase.getProcessDefinitionId();
-    if (processId == null) {
-      return;
-    }
 
     Map<UUID, ValidationDef> defsById =
         validationDefs
@@ -144,8 +222,7 @@ public class EjdValidationEvaluationService {
 
     List<CaseValidation> validations =
         caseValidations.findByCaseIdAndTenantIdOrderByCreatedAtAsc(caseId, tenantId);
-    List<ExtractedData> extractedRows =
-        extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(caseId, tenantId);
+    List<ExtractedData> extractedRows = datos.extraidos();
 
     for (CaseValidation validation : validations) {
       ValidationDef def =
@@ -159,9 +236,9 @@ public class EjdValidationEvaluationService {
       }
       var parsed = ruleBodyParser.parse(rule);
       switch (rule.getCode()) {
-        case RULE_V1, "ECD.V1" -> evaluateDocumentPresence(legalCase, validation, rule);
-        case RULE_V2, "ECD.V2" -> evaluateDocumentIntegrity(legalCase, validation, rule);
-        case RULE_V3, "ECD.V3" -> evaluateDocumentVigency(legalCase, validation, rule);
+        case RULE_V1, "ECD.V1" -> evaluateDocumentPresence(legalCase, validation, rule, datos);
+        case RULE_V2, "ECD.V2" -> evaluateDocumentIntegrity(legalCase, validation, rule, datos);
+        case RULE_V3, "ECD.V3" -> evaluateDocumentVigency(legalCase, validation, rule, datos);
         case RULE_V4, "ECD.V4" ->
             applyOutcome(
                 validation,
@@ -174,14 +251,18 @@ public class EjdValidationEvaluationService {
             applyOutcome(
                 validation,
                 rule,
-                rulesEngine.evaluateHumanLegalReview(rule, observacionesIa(legalCase)));
+                rulesEngine.evaluateHumanLegalReview(rule, observacionesIa(legalCase, datos)));
         default -> {}
       }
     }
   }
 
   /** null si aún no hay estudio de título. */
-  private List<String> observacionesIa(LegalCase legalCase) {
+  private List<String> observacionesIa(LegalCase legalCase, DatosEvaluacion datos) {
+    return datos.derivado("observacionesIa", () -> cargarObservacionesIa(legalCase));
+  }
+
+  private List<String> cargarObservacionesIa(LegalCase legalCase) {
     UUID tenantId = legalCase.getTenantId();
     return writingFiles
         .findByCaseIdAndTenantIdAndDeletedAtIsNull(legalCase.getId(), tenantId)
@@ -206,15 +287,16 @@ public class EjdValidationEvaluationService {
     caseValidations.save(validation);
   }
 
-  private void evaluateDocumentPresence(LegalCase legalCase, CaseValidation validation, RuleDef rule) {
+  private void evaluateDocumentPresence(
+      LegalCase legalCase, CaseValidation validation, RuleDef rule, DatosEvaluacion datos) {
     if ("ECD".equals(legalCase.getCaseType())) {
-      evaluateEcdExecutivePresence(legalCase, validation, rule);
+      evaluateEcdExecutivePresence(legalCase, validation, rule, datos);
       return;
     }
 
     boolean fisico = IngestionMode.from(legalCase.getIngestionMode()).isFisicoEscaneado();
     if (!fisico && legalCase.getProductCode() != null && !legalCase.getProductCode().isBlank()) {
-      evaluateProductPresence(legalCase, validation, rule);
+      evaluateProductPresence(legalCase, validation, rule, datos);
       return;
     }
     List<String> required = resolveRequiredDocumentCodes(legalCase);
@@ -244,14 +326,7 @@ public class EjdValidationEvaluationService {
       return;
     }
 
-    Set<String> present = new HashSet<>();
-    for (LegalDocument document :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-            legalCase.getId(), legalCase.getTenantId())) {
-      if (document.getDocType() != null && !document.getDocType().isBlank()) {
-        present.add(document.getDocType().trim().toUpperCase(Locale.ROOT));
-      }
-    }
+    Set<String> present = presentesDe(datos.documentos());
 
     List<String> missing =
         required.stream()
@@ -298,17 +373,27 @@ public class EjdValidationEvaluationService {
    * confirmadas). Solo los esenciales obligatorios ausentes dan FAIL; los demás obligatorios
    * (cantonales, condicionales) y el expediente sin cantón dan aviso (OBSERVATION, no bloquea).
    */
-  private void evaluateProductPresence(LegalCase legalCase, CaseValidation validation, RuleDef rule) {
-    PresenciaProducto presencia = presenciaProducto(legalCase);
+  private void evaluateProductPresence(
+      LegalCase legalCase, CaseValidation validation, RuleDef rule, DatosEvaluacion datos) {
+    PresenciaProducto presencia = presenciaProducto(legalCase, datos);
     validation.applyEvaluation(presencia.resultado(), presencia.detalle(), "v" + rule.getVersion());
     caseValidations.save(validation);
   }
 
-  private PresenciaProducto presenciaProducto(LegalCase legalCase) {
-    UUID tenantId = legalCase.getTenantId();
-    Resolucion resolucion =
-        requisitosService.resolverExpediente(
-            tenantId, legalCase.getId(), legalCase.getProductCode(), cantonDe(legalCase));
+  /** Resolución de requisitos del caso: una sola por request (V1, V3 y G-001 usan los mismos datos). */
+  private Resolucion resolucion(LegalCase legalCase, DatosEvaluacion datos) {
+    return datos.derivado(
+        "resolucion",
+        () ->
+            requisitosService.resolverExpediente(
+                legalCase.getTenantId(),
+                legalCase.getId(),
+                legalCase.getProductCode(),
+                cantonDe(legalCase, datos)));
+  }
+
+  private PresenciaProducto presenciaProducto(LegalCase legalCase, DatosEvaluacion datos) {
+    Resolucion resolucion = resolucion(legalCase, datos);
     if (resolucion.requisitos().isEmpty()) {
       return new PresenciaProducto(
           "OBSERVATION",
@@ -319,9 +404,7 @@ public class EjdValidationEvaluationService {
     }
     // Tipo presente y tipo|persona presente (documento ligado a un compareciente).
     Set<String> present = new HashSet<>();
-    for (LegalDocument document :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-            legalCase.getId(), tenantId)) {
+    for (LegalDocument document : datos.documentos()) {
       if (document.getDocType() != null && !document.getDocType().isBlank()) {
         String tipo = document.getDocType().trim().toUpperCase(Locale.ROOT);
         present.add(tipo);
@@ -374,7 +457,11 @@ public class EjdValidationEvaluationService {
   }
 
   /** Cantón del expediente (writing_file); null si no lo tiene: no se asume Guayaquil. */
-  private String cantonDe(LegalCase legalCase) {
+  private String cantonDe(LegalCase legalCase, DatosEvaluacion datos) {
+    return datos.derivado("canton", () -> cantonDeConsulta(legalCase));
+  }
+
+  private String cantonDeConsulta(LegalCase legalCase) {
     return writingFiles
         .findByCaseIdAndTenantIdAndDeletedAtIsNull(legalCase.getId(), legalCase.getTenantId())
         .map(
@@ -393,8 +480,18 @@ public class EjdValidationEvaluationService {
    */
   @Transactional(readOnly = true)
   public DocumentAvailabilitySnapshot snapshotForGateG001(LegalCase legalCase) {
+    return snapshotForGateG001(legalCase, cargarDatos(legalCase));
+  }
+
+  /** Igual que {@link #snapshotForGateG001(LegalCase)} con los datos ya cargados; el resultado se reutiliza. */
+  @Transactional(readOnly = true)
+  public DocumentAvailabilitySnapshot snapshotForGateG001(LegalCase legalCase, DatosEvaluacion datos) {
+    return datos.derivado("snapshotG001", () -> calcularSnapshotG001(legalCase, datos));
+  }
+
+  private DocumentAvailabilitySnapshot calcularSnapshotG001(LegalCase legalCase, DatosEvaluacion datos) {
     if (IngestionMode.from(legalCase.getIngestionMode()).isFisicoEscaneado()) {
-      Set<String> present = presentDocumentTypeCodes(legalCase);
+      Set<String> present = presentesDe(datos.documentos());
       String code = IngestionMode.EXPEDIENTE_FISICO_ESCANEADO;
       if (present.contains(code)) {
         return new DocumentAvailabilitySnapshot("PASS", null);
@@ -403,7 +500,7 @@ public class EjdValidationEvaluationService {
           "FAIL", "Falta marcar el expediente como " + IngestionMode.EXPEDIENTE_FISICO_ESCANEADO_LABEL + ".");
     }
     if (legalCase.getProductCode() != null && !legalCase.getProductCode().isBlank()) {
-      return snapshotDe(presenciaProducto(legalCase));
+      return snapshotDe(presenciaProducto(legalCase, datos));
     }
     List<String> required = resolveRequiredDocumentCodes(legalCase);
     String scopeLabel = legalCase.getOperationTypeCode();
@@ -416,7 +513,7 @@ public class EjdValidationEvaluationService {
           "REVIEW_REQUIRED",
           "No hay documentos obligatorios configurados para " + scopeLabel + "; revise parametrización.");
     }
-    Set<String> present = presentDocumentTypeCodes(legalCase);
+    Set<String> present = presentesDe(datos.documentos());
     List<String> missing =
         required.stream()
             .filter(code -> !present.contains(code.trim().toUpperCase(Locale.ROOT)))
@@ -425,10 +522,7 @@ public class EjdValidationEvaluationService {
       return new DocumentAvailabilitySnapshot("PASS", null);
     }
     List<String> sinTipo =
-        documents
-            .findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-                legalCase.getId(), legalCase.getTenantId())
-            .stream()
+        datos.documentos().stream()
             .filter(doc -> doc.getDocType() == null || doc.getDocType().isBlank())
             .map(LegalDocument::getName)
             .filter(name -> name != null && !name.isBlank())
@@ -440,11 +534,14 @@ public class EjdValidationEvaluationService {
     return new DocumentAvailabilitySnapshot("FAIL", detalle);
   }
 
-  public Set<String> presentDocumentTypeCodes(LegalCase legalCase) {
+  public Set<String> presentDocumentTypeCodes(DatosEvaluacion datos) {
+    return presentesDe(datos.documentos());
+  }
+
+  /** Tipos (en mayúscula) de los documentos que tienen tipo asignado. */
+  private static Set<String> presentesDe(List<LegalDocument> docs) {
     Set<String> present = new HashSet<>();
-    for (LegalDocument document :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-            legalCase.getId(), legalCase.getTenantId())) {
+    for (LegalDocument document : docs) {
       if (document.getDocType() != null && !document.getDocType().isBlank()) {
         present.add(document.getDocType().trim().toUpperCase(Locale.ROOT));
       }
@@ -511,10 +608,9 @@ public class EjdValidationEvaluationService {
         .toList();
   }
 
-  private void evaluateDocumentIntegrity(LegalCase legalCase, CaseValidation validation, RuleDef rule) {
-    List<LegalDocument> docs =
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-            legalCase.getId(), legalCase.getTenantId());
+  private void evaluateDocumentIntegrity(
+      LegalCase legalCase, CaseValidation validation, RuleDef rule, DatosEvaluacion datos) {
+    List<LegalDocument> docs = datos.documentos();
     if (docs.isEmpty()) {
       validation.applyEvaluation(
           "PENDING", "Aún no hay documentos cargados para revisar su integridad.", "v" + rule.getVersion());
@@ -527,9 +623,7 @@ public class EjdValidationEvaluationService {
         problems.add("'" + document.getName() + "' no tiene tipo de documento asignado");
         continue;
       }
-      var version =
-          documentVersions.findFirstByDocumentIdAndTenantIdOrderByVersionNoDesc(
-              document.getId(), legalCase.getTenantId());
+      Optional<DocumentVersion> version = Optional.ofNullable(datos.ultimaVersion().get(document.getId()));
       if (version.isEmpty()) {
         problems.add("'" + document.getName() + "' no tiene ninguna versión almacenada");
         continue;
@@ -552,7 +646,7 @@ public class EjdValidationEvaluationService {
   }
 
   private void evaluateEcdExecutivePresence(
-      LegalCase legalCase, CaseValidation validation, RuleDef rule) {
+      LegalCase legalCase, CaseValidation validation, RuleDef rule, DatosEvaluacion datos) {
     UUID tenantId = legalCase.getTenantId();
     List<String> required =
         ecdDocumentReqs.findByTenantIdOrderBySortOrderAsc(tenantId).stream()
@@ -563,14 +657,7 @@ public class EjdValidationEvaluationService {
       required = List.of("TITULO_EJECUTIVO");
     }
 
-    Set<String> present = new HashSet<>();
-    for (LegalDocument document :
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-            legalCase.getId(), tenantId)) {
-      if (document.getDocType() != null && !document.getDocType().isBlank()) {
-        present.add(document.getDocType().trim().toUpperCase(Locale.ROOT));
-      }
-    }
+    Set<String> present = presentesDe(datos.documentos());
 
     List<String> missing = required.stream().filter(code -> !present.contains(code)).toList();
     if (missing.isEmpty()) {
@@ -587,11 +674,10 @@ public class EjdValidationEvaluationService {
     caseValidations.save(validation);
   }
 
-  private void evaluateDocumentVigency(LegalCase legalCase, CaseValidation validation, RuleDef rule) {
+  private void evaluateDocumentVigency(
+      LegalCase legalCase, CaseValidation validation, RuleDef rule, DatosEvaluacion datos) {
     List<LegalDocument> typedDocs =
-        documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(
-                legalCase.getId(), legalCase.getTenantId())
-            .stream()
+        datos.documentos().stream()
             .filter(doc -> doc.getDocType() != null && !doc.getDocType().isBlank())
             .toList();
     if (typedDocs.isEmpty()) {
@@ -611,12 +697,7 @@ public class EjdValidationEvaluationService {
       caseValidations.save(validation);
       return;
     }
-    Resolucion resolucion =
-        requisitosService.resolverExpediente(
-            legalCase.getTenantId(),
-            legalCase.getId(),
-            legalCase.getProductCode(),
-            cantonDe(legalCase));
+    Resolucion resolucion = resolucion(legalCase, datos);
     Set<String> tiposEsenciales =
         resolucion.requisitos().stream()
             .filter(r -> r.obligatorio() && r.esencial())

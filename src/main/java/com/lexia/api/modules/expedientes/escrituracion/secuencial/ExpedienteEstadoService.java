@@ -141,6 +141,40 @@ public class ExpedienteEstadoService {
     return etapasOperativasDeCasos(List.of(legalCase), tenantId).get(legalCase.getId());
   }
 
+  /**
+   * Etapa operativa y paso del wizard de un expediente en una sola pasada de consultas. Mismas
+   * reglas que etapaOperativa y estadoFlujo(caseId).wizardStep(); no calcula el resto del estado.
+   */
+  @Transactional(readOnly = true)
+  public EtapaYWizard etapaYWizard(
+      LegalCase legalCase, UUID tenantId, List<ExtractedData> extraidos) {
+    authorization.requirePermission("expedientes:caso:leer");
+    Lote lote = cargarLote(List.of(legalCase), tenantId);
+    UUID caseId = legalCase.getId();
+    WritingFile file = lote.filePorCaso().get(caseId);
+    boolean hasDraft = hasDraft(lote, file);
+    boolean hasEstudio = hasEstudio(lote, file);
+    boolean hasProducto = hasProducto(legalCase, file);
+    ProcessStageDef stage = lote.stagePorCaso().get(caseId);
+    EtapaOperativa etapa =
+        decidirEtapa(
+            lote.remisionesPorCaso().containsKey(caseId),
+            stage,
+            defsDe(lote, legalCase),
+            hasDraft,
+            hasEstudio,
+            hasProducto);
+    int wizard =
+        wizardStep(
+            stage == null ? null : stage.getCode(),
+            stage == null ? 1 : Math.max(stage.getSortOrder(), 1),
+            hasDraft,
+            hasEstudio,
+            hasDatos(datosDe(extraidos)),
+            hasProducto);
+    return new EtapaYWizard(etapa, wizard);
+  }
+
   /** Etapa operativa por id de expediente del tenant (una consulta por tabla, no por caso). */
   @Transactional(readOnly = true)
   public Map<UUID, EtapaOperativa> etapasOperativas(Collection<UUID> caseIds, UUID tenantId) {
@@ -318,6 +352,8 @@ public class ExpedienteEstadoService {
   }
 
   /** Datos del lote: cada tabla se consulta una vez para todos los casos. */
+  public record EtapaYWizard(EtapaOperativa etapa, int wizardStep) {}
+
   private record Lote(
       Map<UUID, List<NotaryRemision>> remisionesPorCaso,
       Map<UUID, ProcessStageDef> stagePorCaso,
@@ -642,9 +678,13 @@ public class ExpedienteEstadoService {
   }
 
   private DatosExtraidos loadDatos(UUID caseId, UUID tenantId) {
+    return datosDe(extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(caseId, tenantId));
+  }
+
+  /** Mismo mapeo que loadDatos, sobre filas ya cargadas. */
+  private static DatosExtraidos datosDe(List<ExtractedData> rows) {
     Map<String, String> values = new LinkedHashMap<>();
-    for (ExtractedData row :
-        extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(caseId, tenantId)) {
+    for (ExtractedData row : rows) {
       if (row.getFieldLabel() != null) {
         values.put(row.getFieldLabel(), row.getFieldValue());
       }

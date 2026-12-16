@@ -13,6 +13,7 @@ import com.lexia.api.modules.ia.ocr.OcrSessionCacheService;
 import com.lexia.api.modules.ia.ocr.OcrSessionCacheService.OcrFileResult;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -25,6 +26,7 @@ import com.lexia.api.modules.expedientes.escrituracion.core.TitleObservationRepo
 import com.lexia.api.modules.expedientes.escrituracion.core.TitleStudyRepository;
 import com.lexia.api.modules.expedientes.escrituracion.core.WritingFile;
 import com.lexia.api.modules.expedientes.escrituracion.core.WritingFileRepository;
+import com.lexia.api.modules.expedientes.requisitos.RequisitosService;
 
 /**
  * POST /api/v1/expedientes/{id}/validar-ia — devuelve el dictamen persistido por analizar-ia; solo
@@ -38,6 +40,7 @@ public class ValidacionIaService {
 
   private final OcrSessionCacheService cache;
   private final ExpedienteCompletoLlmService llm;
+  private final RequisitosService requisitos;
   private final LegalCaseRepository legalCases;
   private final WritingFileRepository writingFiles;
   private final TitleStudyRepository titleStudies;
@@ -46,10 +49,12 @@ public class ValidacionIaService {
   public ValidacionIaService(
       OcrSessionCacheService cache,
       ExpedienteCompletoLlmService llm,
+      RequisitosService requisitos,
       LegalCaseRepository legalCases,
       WritingFileRepository writingFiles,
       TitleStudyRepository titleStudies,
       TitleObservationRepository titleObservations) {
+    this.requisitos = requisitos;
     this.cache = cache;
     this.llm = llm;
     this.legalCases = legalCases;
@@ -74,7 +79,10 @@ public class ValidacionIaService {
     }
 
     ProductContext ctx = resolveProductContext(id);
-    Ejecucion ejecucion = llm.ejecutar(content, ctx.productCode(), ctx.canton());
+    UUID tenantId = AuthContext.require().tenantId();
+    Ejecucion ejecucion =
+        llm.ejecutar(
+            tenantId, content, ctx.productCode(), ctx.canton(), "", condicionesDelCaso(tenantId, id));
     ExtraccionExpedienteCompleto ext = ejecucion.extraccion();
     if (ext == null || ext.payload() == null || ext.payload().dictamen() == null) {
       throw ApiException.badRequest(
@@ -142,6 +150,17 @@ public class ValidacionIaService {
         mensajes,
         StringUtils.hasText(dictamen.resumen()) ? dictamen.resumen() : "",
         semaforo);
+  }
+
+  /** Condiciones confirmadas si el id es un caso; si no es un UUID (borrador) no hay ninguna. */
+  private Set<String> condicionesDelCaso(UUID tenantId, String idExpediente) {
+    UUID caseId;
+    try {
+      caseId = UUID.fromString(idExpediente);
+    } catch (IllegalArgumentException e) {
+      return Set.of();
+    }
+    return requisitos.condicionesConfirmadas(tenantId, caseId);
   }
 
   private ProductContext resolveProductContext(String idExpediente) {

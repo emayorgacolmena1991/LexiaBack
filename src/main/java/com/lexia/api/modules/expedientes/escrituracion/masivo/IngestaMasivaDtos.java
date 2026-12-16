@@ -59,6 +59,7 @@ public final class IngestaMasivaDtos {
       String observaciones,
       String iaEstado,
       String iaResumen,
+      String estudio,
       List<ArchivoStatus> archivos,
       long procesoInicioMs,
       long ocrDuracionMs,
@@ -104,7 +105,12 @@ public final class IngestaMasivaDtos {
       boolean cotejoHabilitado,
       List<FilaStatus> filas,
       int encolados,
-      int iaEncolados) {}
+      int iaEncolados,
+      /** Estudio IA por color (APPROVED, WITH_OBSERVATIONS, REJECTED, sin análisis); no es OCR. */
+      int estudioVerdes,
+      int estudioNaranjas,
+      int estudioRojos,
+      int estudioGrises) {}
 
   public record ExpedienteEnLoteDto(
       String expedienteId,

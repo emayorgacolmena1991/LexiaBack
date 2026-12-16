@@ -46,6 +46,7 @@ public class CaseStageTransitionService {
   private final EjdGateEvaluationService gateEvaluation;
   private final EjdConnectorDispatchService connectorDispatch;
   private final BorradorPromocionService promocion;
+  private final EvaluacionHuella evaluacionHuella;
 
   public CaseStageTransitionService(
       LegalCaseRepository legalCases,
@@ -60,7 +61,8 @@ public class CaseStageTransitionService {
       SlaCalendarService slaCalendar,
       EjdGateEvaluationService gateEvaluation,
       EjdConnectorDispatchService connectorDispatch,
-      BorradorPromocionService promocion) {
+      BorradorPromocionService promocion,
+      EvaluacionHuella evaluacionHuella) {
     this.legalCases = legalCases;
     this.caseStages = caseStages;
     this.stageDefs = stageDefs;
@@ -74,6 +76,7 @@ public class CaseStageTransitionService {
     this.gateEvaluation = gateEvaluation;
     this.connectorDispatch = connectorDispatch;
     this.promocion = promocion;
+    this.evaluacionHuella = evaluacionHuella;
   }
 
   @Transactional(readOnly = true)
@@ -103,6 +106,7 @@ public class CaseStageTransitionService {
           HttpStatus.BAD_REQUEST, "COMMENT_REQUIRED", "Indica el motivo del retroceso (mín. 10 caracteres).");
     }
     String comment = request.comment().trim();
+    evaluacionHuella.invalidar(AuthContext.require().tenantId(), caseId);
     if (comment.length() < 10) {
       throw new AuthException(
           HttpStatus.BAD_REQUEST, "COMMENT_TOO_SHORT", "El motivo del retroceso debe tener al menos 10 caracteres.");
@@ -180,6 +184,7 @@ public class CaseStageTransitionService {
     authorization.requirePermission("expedientes:caso:escribir");
     caseId = promocion.asegurarExpediente(caseId);
     UUID tenantId = AuthContext.require().tenantId();
+    evaluacionHuella.invalidar(tenantId, caseId);
     UUID userId = AuthContext.require().userId();
     TransitionContext context = loadContext(caseId, tenantId);
     if (context == null) {

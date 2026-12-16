@@ -18,16 +18,19 @@ public class CaseExceptionResolutionService {
   private final CaseNoteRepository caseNotes;
   private final CaseActionRepository caseActions;
   private final AuthorizationService authorization;
+  private final EvaluacionHuella evaluacionHuella;
 
   public CaseExceptionResolutionService(
       CaseExceptionRepository exceptions,
       CaseNoteRepository caseNotes,
       CaseActionRepository caseActions,
-      AuthorizationService authorization) {
+      AuthorizationService authorization,
+      EvaluacionHuella evaluacionHuella) {
     this.exceptions = exceptions;
     this.caseNotes = caseNotes;
     this.caseActions = caseActions;
     this.authorization = authorization;
+    this.evaluacionHuella = evaluacionHuella;
   }
 
   @Transactional
@@ -35,6 +38,7 @@ public class CaseExceptionResolutionService {
     requireResolvePermission();
     UUID tenantId = AuthContext.require().tenantId();
     UUID userId = AuthContext.require().userId();
+    evaluacionHuella.invalidar(tenantId, caseId);
 
     CaseException row =
         exceptions

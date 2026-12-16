@@ -6,7 +6,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,9 +40,9 @@ class EjdCaseExceptionSyncServiceTest {
 
     when(validations.findByCaseIdAndTenantIdOrderByCreatedAtAsc(CASE_ID, TENANT_ID))
         .thenReturn(List.of(fail));
-    when(exceptions.findByCaseIdAndTenantIdAndExceptionTypeAndTitleAndStatus(
-            CASE_ID, TENANT_ID, "VALIDATION_FAIL", "V1 Presencia", "OPEN"))
-        .thenReturn(Optional.empty());
+    when(exceptions.findByCaseIdAndTenantIdAndExceptionTypeAndStatus(
+            CASE_ID, TENANT_ID, "VALIDATION_FAIL", "OPEN"))
+        .thenReturn(List.of());
 
     syncService.syncForCase(legalCase);
 
@@ -62,9 +61,9 @@ class EjdCaseExceptionSyncServiceTest {
 
     when(validations.findByCaseIdAndTenantIdOrderByCreatedAtAsc(CASE_ID, TENANT_ID))
         .thenReturn(List.of(pass));
-    when(exceptions.findByCaseIdAndTenantIdAndExceptionTypeAndTitleAndStatus(
-            CASE_ID, TENANT_ID, "VALIDATION_FAIL", "V1 Presencia", "OPEN"))
-        .thenReturn(Optional.of(open));
+    when(exceptions.findByCaseIdAndTenantIdAndExceptionTypeAndStatus(
+            CASE_ID, TENANT_ID, "VALIDATION_FAIL", "OPEN"))
+        .thenReturn(List.of(open));
 
     syncService.syncForCase(legalCase);
 

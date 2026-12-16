@@ -1,0 +1,7 @@
+{
+  "producto": "VIV_TERMINADA_COMPANIA",
+  "canton": "Guayaquil",
+  "estado": "APPROVED",
+  "reglas": [],
+  "condiciones": ["COMPANIA_VENDEDORA"]
+}

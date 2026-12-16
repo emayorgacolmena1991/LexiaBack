@@ -34,10 +34,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.annotation.Transactional;
 import com.lexia.api.modules.expedientes.documentos.DocumentVersion;
 import com.lexia.api.modules.expedientes.documentos.DocumentVersionRepository;
@@ -49,6 +54,7 @@ import com.lexia.api.modules.expedientes.ejd.EjdCaseExceptionSyncService;
 import com.lexia.api.modules.expedientes.ejd.EjdGateEvaluationService;
 import com.lexia.api.modules.expedientes.ejd.EjdIntegrationService;
 import com.lexia.api.modules.expedientes.ejd.EjdValidationEvaluationService;
+import com.lexia.api.modules.expedientes.documentos.ExtractedData;
 import com.lexia.api.modules.expedientes.documentos.ExtractedDataRepository;
 import com.lexia.api.modules.expedientes.proceso.GateDef;
 import com.lexia.api.modules.expedientes.proceso.GateDefRepository;
@@ -62,6 +68,8 @@ import com.lexia.api.modules.expedientes.proceso.ValidationDefRepository;
 @Service
 @ConditionalOnProperty(name = "lexia.auth.enabled", havingValue = "true")
 public class WorkspaceService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(WorkspaceService.class);
 
   private static final String KIND_IA = "Asistencia IA";
   private static final String CODIGO_EVALUACION_JURIDICA = "V6";
@@ -98,6 +106,7 @@ public class WorkspaceService {
   private final ExpedienteDocumentoStorage documentStorage;
   private final ExpedienteEstadoService expedienteEstado;
   private final DocumentoTextoOcrRepository documentoTextoOcr;
+  private final EvaluacionHuella evaluacionHuella;
 
   public WorkspaceService(
       LegalCaseRepository legalCases,
@@ -124,7 +133,8 @@ public class WorkspaceService {
       ValidationDefRepository validationDefs,
       ExpedienteDocumentoStorage documentStorage,
       ExpedienteEstadoService expedienteEstado,
-      DocumentoTextoOcrRepository documentoTextoOcr) {
+      DocumentoTextoOcrRepository documentoTextoOcr,
+      EvaluacionHuella evaluacionHuella) {
     this.legalCases = legalCases;
     this.authorization = authorization;
     this.memberships = memberships;
@@ -150,6 +160,7 @@ public class WorkspaceService {
     this.documentStorage = documentStorage;
     this.expedienteEstado = expedienteEstado;
     this.documentoTextoOcr = documentoTextoOcr;
+    this.evaluacionHuella = evaluacionHuella;
   }
 
   @Transactional
@@ -163,14 +174,24 @@ public class WorkspaceService {
                 () -> new AuthException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Expediente no encontrado."));
     CaseReadScope.assertCanRead(authorization, legalCase.getResponsibleMembershipId());
 
-    validationEvaluation.refreshForCase(legalCase);
-    gateEvaluation.refreshForCase(legalCase);
-    exceptionSync.syncForCase(legalCase);
+    EjdValidationEvaluationService.DatosEvaluacion datos =
+        validationEvaluation.cargarDatos(legalCase);
+    // Si nada de lo que alimenta la evaluación cambió, no se reevalúa ni se escribe.
+    String huella = huellaSiPosible(legalCase);
+    if (huella == null || !evaluacionHuella.vigente(tenantId, caseId, huella)) {
+      validationEvaluation.refreshForCase(legalCase, datos);
+      gateEvaluation.refreshForCase(legalCase, datos);
+      exceptionSync.syncForCase(legalCase);
+      if (huella != null) {
+        evaluacionHuella.guardar(tenantId, caseId, huella);
+      }
+    }
 
     String responsible = resolveResponsible(legalCase.getResponsibleMembershipId());
     Map<UUID, ProcessStageDef> stageDefById = loadStageDefinitions(legalCase.getProcessDefinitionId(), tenantId);
-    ExpedienteEstadoService.EtapaOperativa etapaOperativa =
-        expedienteEstado.etapaOperativa(legalCase, tenantId);
+    ExpedienteEstadoService.EtapaYWizard etapaYWizard =
+        expedienteEstado.etapaYWizard(legalCase, tenantId, datos.extraidos());
+    ExpedienteEstadoService.EtapaOperativa etapaOperativa = etapaYWizard.etapa();
     List<StageItem> stages = buildStages(caseId, tenantId, stageDefById, etapaOperativa.code());
     String currentStage = etapaOperativa.label();
 
@@ -181,11 +202,11 @@ public class WorkspaceService {
         .findFirst()
         .orElse("—");
 
-    List<DocumentItem> documentItems = buildDocuments(caseId, tenantId);
+    List<DocumentItem> documentItems = buildDocuments(datos, caseId, tenantId);
     List<ValidationItem> validations =
         buildValidations(legalCase.getProcessDefinitionId(), caseId, tenantId);
     ValidationSummary validationSummary = summarizeValidations(validations);
-    List<GateItem> gates = buildGates(legalCase);
+    List<GateItem> gates = buildGates(legalCase, datos);
     List<NoteItem> notes = buildNotes(caseId, tenantId);
     List<ActionItem> actions = buildActions(caseId, tenantId);
     List<TimelineItem> recentActivity = buildRecentActivity(notes, actions, validations);
@@ -208,7 +229,9 @@ public class WorkspaceService {
     WorkspaceDtos.StageTransitionOptions stageTransition =
         stageTransitions.preview(caseId, tenantId);
     int wizardStep =
-        "EJD".equals(legalCase.getCaseType()) ? expedienteEstado.estadoFlujo(caseId).wizardStep() : 0;
+        "EJD".equals(legalCase.getCaseType())
+            ? etapaYWizard.wizardStep()
+            : 0;
 
     return new WorkspaceResponse(
         legalCase.getId(),
@@ -227,7 +250,7 @@ public class WorkspaceService {
         participants,
         documentItems.stream().limit(3).toList(),
         documentItems,
-        buildDataItems(caseId, tenantId),
+        buildDataItems(datos.extraidos()),
         validations,
         validationSummary,
         List.of(),
@@ -243,6 +266,19 @@ public class WorkspaceService {
         stageConnectors,
         stageTransition,
         wizardStep);
+  }
+
+  /** Huella del caso. Si no se puede calcular, devuelve null y se evalúa como antes. */
+  private String huellaSiPosible(LegalCase legalCase) {
+    try {
+      String h =
+          evaluacionHuella.calcular(
+              legalCase.getTenantId(), legalCase.getId(), legalCase.getProcessDefinitionId());
+      return h;
+    } catch (RuntimeException e) {
+      LOG.warn("No se pudo calcular la huella del caso {}; se evalúa sin caché.", legalCase.getId(), e);
+      return null;
+    }
   }
 
   private Map<UUID, ProcessStageDef> loadStageDefinitions(UUID processDefinitionId, UUID tenantId) {
@@ -335,24 +371,26 @@ public class WorkspaceService {
         .toList();
   }
 
-  private List<DocumentItem> buildDocuments(UUID caseId, UUID tenantId) {
+  /** Versiones y documentos salen de datos (una consulta por tabla, no por documento). */
+  private List<DocumentItem> buildDocuments(
+      EjdValidationEvaluationService.DatosEvaluacion datos, UUID caseId, UUID tenantId) {
     Map<String, String> estadosOcr = new HashMap<>();
     for (DocumentoTextoOcr row : documentoTextoOcr.findByIdExpedienteOrderByCreatedAtAsc(caseId.toString())) {
       if (tenantId.equals(row.getTenantId())) {
         estadosOcr.put(row.getIdDocumento(), row.getEstadoDoc());
       }
     }
-    return documents.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByUpdatedAtDesc(caseId, tenantId)
-        .stream()
-        .map(document -> toDocumentItem(document, tenantId, estadosOcr.get(document.getId().toString())))
+    return datos.documentos().stream()
+        .map(
+            document ->
+                toDocumentItem(
+                    document,
+                    datos.ultimaVersion().get(document.getId()),
+                    estadosOcr.get(document.getId().toString())))
         .toList();
   }
 
-  private DocumentItem toDocumentItem(LegalDocument document, UUID tenantId, String estadoOcr) {
-    DocumentVersion version =
-        documentVersions
-            .findFirstByDocumentIdAndTenantIdOrderByVersionNoDesc(document.getId(), tenantId)
-            .orElse(null);
+  private DocumentItem toDocumentItem(LegalDocument document, DocumentVersion version, String estadoOcr) {
     return new DocumentItem(
         document.getId(),
         document.getName(),
@@ -438,7 +476,7 @@ public class WorkspaceService {
     return new ValidationSummary(completed, pending, observation);
   }
 
-  private List<GateItem> buildGates(LegalCase legalCase) {
+  private List<GateItem> buildGates(LegalCase legalCase, EjdValidationEvaluationService.DatosEvaluacion datos) {
     UUID processDefinitionId = legalCase.getProcessDefinitionId();
     UUID caseId = legalCase.getId();
     UUID tenantId = legalCase.getTenantId();
@@ -455,7 +493,7 @@ public class WorkspaceService {
             gate -> {
               GateDef definition = definitions.get(gate.getGateDefId());
               String code = definition != null ? definition.getCode() : "—";
-              String detail = gateDetailForUi(legalCase, code, gate.getResult());
+              String detail = gateDetailForUi(legalCase, code, gate.getResult(), datos);
               return new GateItem(
                   gate.getId(),
                   code,
@@ -475,28 +513,41 @@ public class WorkspaceService {
         .toList();
   }
 
-  private String gateDetailForUi(LegalCase legalCase, String code, String resultCode) {
+  private String gateDetailForUi(
+      LegalCase legalCase, String code, String resultCode, EjdValidationEvaluationService.DatosEvaluacion datos) {
     if (!"G-001".equals(code)) {
       return null;
     }
     if (!"FAIL".equals(resultCode) && !"REVIEW_REQUIRED".equals(resultCode)) {
       return null;
     }
-    var snapshot = validationEvaluation.snapshotForGateG001(legalCase);
+    var snapshot = validationEvaluation.snapshotForGateG001(legalCase, datos);
     return snapshot.detail();
   }
 
+  /** Usuarios por id en una sola consulta (antes un findById por nota o acción). */
+  private Map<UUID, AppUser> usuariosPorId(List<UUID> ids) {
+    List<UUID> unicos = ids.stream().filter(Objects::nonNull).distinct().toList();
+    if (unicos.isEmpty()) {
+      return Map.of();
+    }
+    return users.findAllById(unicos).stream()
+        .collect(Collectors.toMap(AppUser::getId, Function.identity(), (a, b) -> a));
+  }
+
   private List<NoteItem> buildNotes(UUID caseId, UUID tenantId) {
-    return caseNotes.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtDesc(caseId, tenantId)
-        .stream()
-        .map(note -> toNoteItem(note))
+    List<CaseNote> notas =
+        caseNotes.findByCaseIdAndTenantIdAndDeletedAtIsNullOrderByCreatedAtDesc(caseId, tenantId);
+    Map<UUID, AppUser> autores = usuariosPorId(notas.stream().map(CaseNote::getAuthorUserId).toList());
+    return notas.stream()
+        .map(note -> toNoteItem(note, autores))
         .toList();
   }
 
-  private NoteItem toNoteItem(CaseNote note) {
+  private NoteItem toNoteItem(CaseNote note, Map<UUID, AppUser> autores) {
     AppUser author =
         note.getAuthorUserId() != null
-            ? users.findById(note.getAuthorUserId()).orElse(null)
+            ? autores.get(note.getAuthorUserId())
             : null;
     String name = author != null ? author.getDisplayName() : "Sistema";
     return new NoteItem(
@@ -509,15 +560,17 @@ public class WorkspaceService {
   }
 
   private List<ActionItem> buildActions(UUID caseId, UUID tenantId) {
-    return caseActions.findByCaseIdAndTenantIdOrderByCreatedAtDesc(caseId, tenantId).stream()
-        .map(this::toActionItem)
+    List<CaseAction> acciones = caseActions.findByCaseIdAndTenantIdOrderByCreatedAtDesc(caseId, tenantId);
+    Map<UUID, AppUser> actores = usuariosPorId(acciones.stream().map(CaseAction::getActorUserId).toList());
+    return acciones.stream()
+        .map(accion -> toActionItem(accion, actores))
         .toList();
   }
 
-  private ActionItem toActionItem(CaseAction action) {
+  private ActionItem toActionItem(CaseAction action, Map<UUID, AppUser> actores) {
     AppUser actor =
         action.getActorUserId() != null
-            ? users.findById(action.getActorUserId()).orElse(null)
+            ? actores.get(action.getActorUserId())
             : null;
     Instant when = action.getActedAt() != null ? action.getActedAt() : action.getCreatedAt();
     return new ActionItem(
@@ -784,8 +837,8 @@ public class WorkspaceService {
     return "Hace " + days + " d";
   }
 
-  private List<DataItem> buildDataItems(UUID caseId, UUID tenantId) {
-    return extractedData.findByCaseIdAndTenantIdOrderByFieldLabelAsc(caseId, tenantId).stream()
+  private List<DataItem> buildDataItems(List<ExtractedData> filas) {
+    return filas.stream()
         .map(
             row ->
                 new DataItem(

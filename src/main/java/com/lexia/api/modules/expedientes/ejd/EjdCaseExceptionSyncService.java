@@ -2,9 +2,13 @@ package com.lexia.api.modules.expedientes.ejd;
 
 
 
+import java.util.HashMap;
+
 import java.util.List;
 
 import java.util.Locale;
+
+import java.util.Map;
 
 import java.util.UUID;
 
@@ -74,6 +78,17 @@ public class EjdCaseExceptionSyncService {
 
         validations.findByCaseIdAndTenantIdOrderByCreatedAtAsc(caseId, tenantId);
 
+    Map<String, CaseException> abiertas = new HashMap<>();
+
+    for (CaseException row :
+
+        exceptions.findByCaseIdAndTenantIdAndExceptionTypeAndStatus(
+            caseId, tenantId, TYPE_VALIDATION, "OPEN")) {
+
+      abiertas.putIfAbsent(row.getTitle(), row);
+
+    }
+
     for (CaseValidation validation : rows) {
 
       String title = validation.getLabel() != null ? validation.getLabel().trim() : "Validación";
@@ -82,25 +97,19 @@ public class EjdCaseExceptionSyncService {
 
         openOrRefreshValidationException(
 
-            tenantId, caseId, owner, title, validation.getEvidence(), severityFor(title));
+            tenantId, caseId, owner, title, validation.getEvidence(), severityFor(title), abiertas);
 
       } else if ("PASS".equals(validation.getResult())) {
 
-        exceptions
+        CaseException row = abiertas.remove(title);
 
-            .findByCaseIdAndTenantIdAndExceptionTypeAndTitleAndStatus(
+        if (row != null) {
 
-                caseId, tenantId, TYPE_VALIDATION, title, "OPEN")
+          row.resolve("Cierre automático: la validación volvió a «Cumple».");
 
-            .ifPresent(
+          exceptions.save(row);
 
-                row -> {
-
-                  row.resolve("Cierre automático: la validación volvió a «Cumple».");
-
-                  exceptions.save(row);
-
-                });
+        }
 
       }
 
@@ -122,27 +131,23 @@ public class EjdCaseExceptionSyncService {
 
       String evidence,
 
-      String severity) {
+      String severity,
 
-    var existing =
+      Map<String, CaseException> abiertas) {
 
-        exceptions.findByCaseIdAndTenantIdAndExceptionTypeAndTitleAndStatus(
+    CaseException existing = abiertas.get(title);
 
-            caseId, tenantId, TYPE_VALIDATION, title, "OPEN");
+    if (existing != null) {
 
-    if (existing.isPresent()) {
+      existing.refreshEvidence(evidence != null ? evidence : existing.getEvidence());
 
-      CaseException row = existing.get();
-
-      row.refreshEvidence(evidence != null ? evidence : row.getEvidence());
-
-      exceptions.save(row);
+      exceptions.save(existing);
 
       return;
 
     }
 
-    exceptions.save(
+    CaseException nueva =
 
         CaseException.openFromValidation(
 
@@ -156,7 +161,11 @@ public class EjdCaseExceptionSyncService {
 
             evidence != null ? evidence : "—",
 
-            severity));
+            severity);
+
+    exceptions.save(nueva);
+
+    abiertas.put(title, nueva);
 
   }
 

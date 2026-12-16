@@ -330,6 +330,7 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
           int status = res.statusCode();
           if (status == 200) {
             JsonNode root = objectMapper.readTree(res.body());
+            logCache(root.path("usage"), modelo);
             if ("max_tokens".equals(root.path("stop_reason").asText())) {
               return ExtraccionExpedienteCompleto.error(
                   "Respuesta truncada (max_tokens). Reducir el expediente.");
@@ -1151,6 +1152,19 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
     }
   }
 
+  /** Uso de caché del cotejo: tenant y promptKey vienen del MDC que fija ExpedienteCompletoLlmService. */
+  private static void logCache(JsonNode usage, String modelo) {
+    LOG.info(
+        "Claude cache cotejo tenant={} promptKey={} modelo={} entrada={} salida={} creacion={} lectura={}",
+        org.slf4j.MDC.get(com.lexia.api.modules.ia.llm.ExpedienteCompletoLlmService.MDC_TENANT),
+        org.slf4j.MDC.get(com.lexia.api.modules.ia.llm.ExpedienteCompletoLlmService.MDC_PROMPT_KEY),
+        modelo,
+        usage.path("input_tokens").asInt(0),
+        usage.path("output_tokens").asInt(0),
+        usage.path("cache_creation_input_tokens").asInt(0),
+        usage.path("cache_read_input_tokens").asInt(0));
+  }
+
   private String construirBodyExpedienteCompleto(String modelo, String systemPrompt, String texto)
       throws IOException {
     ObjectNode schema = objectMapper.createObjectNode();
@@ -1164,7 +1178,13 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
     ObjectNode body = objectMapper.createObjectNode();
     body.put("model", modelo);
     body.put("max_tokens", MAX_TOKENS_EXPEDIENTE);
-    body.put("system", systemPrompt);
+    // Prompt fijo (sin contexto ni fecha) como bloque cacheable; lo variable va en el mensaje user.
+    body.putArray("system")
+        .addObject()
+        .put("type", "text")
+        .put("text", systemPrompt)
+        .putObject("cache_control")
+        .put("type", "ephemeral");
 
     ObjectNode tool = body.putArray("tools").addObject();
     tool.put("name", EXPEDIENTE_TOOL_NAME);
@@ -1320,13 +1340,34 @@ public class ClaudeAnalysisService implements AnalisisDocumentoService {
         "description",
         "Solo si documentoId es null: código de <tipos_documento> del documento que falta, o"
             + " DOCUMENTO_DEL_TRAMITE (código reservado; se descarta).");
+    ObjectNode tipo = itemProps.putObject("tipo");
+    tipo.put("type", "string");
+    tipo.putArray("enum").add("FALTANTE").add("FONDO").add("FORMATO").add("VIGENCIA");
+    tipo.put("description", "FALTANTE, FONDO, FORMATO o VIGENCIA; ver SALIDA OBLIGATORIA.");
+    ObjectNode regla = itemProps.putObject("regla");
+    regla.put("type", "string");
+    ArrayNode codigosRegla = regla.putArray("enum");
+    for (int i = 1; i <= 20; i++) {
+      codigosRegla.add(String.format("R%02d", i));
+    }
+    codigosRegla.add("OTRA");
+    regla.put("description", "Regla que origina la observación; OTRA si no corresponde a ninguna.");
+    ObjectNode evidencia = itemProps.putObject("evidencia");
+    evidencia.putArray("type").add("string").add("null");
+    evidencia.put(
+        "description", "Cita literal del texto del documentoId, máximo 200 caracteres.");
+    ObjectNode confianza = itemProps.putObject("confianza");
+    confianza.putArray("type").add("number").add("null");
+    confianza.put("description", "Confianza de 0 a 1.");
     item.putArray("required")
         .add("codigo")
         .add("severidad")
         .add("mensaje")
         .add("documentoId")
         .add("documentosRelacionados")
-        .add("tipoDocumentoFaltante");
+        .add("tipoDocumentoFaltante")
+        .add("regla")
+        .add("tipo");
     ObjectNode validaciones = props.putObject("validaciones");
     validaciones.put("type", "array");
     validaciones.putObject("items").put("type", "string");

@@ -78,43 +78,102 @@ public class VigenciaDocumentoService {
     this.comparecienteRepo = comparecienteRepo;
   }
 
+  /**
+   * Referencia mínima a un documento: sirve a expedientes persistidos y a borradores.
+   * {@code extraidoId}: documentoId del extraído que le corresponde (null = sin id).
+   */
+  record DocRef(UUID id, String nombre, String tipo, UUID comparecienteId, String extraidoId) {}
+
   public List<ResultadoVigencia> calcular(
       UUID tenantId,
       UUID caseId,
       List<LegalDocument> docs,
       List<RequisitosService.RequisitoAplicable> requisitos) {
-    LocalDate hoy = LocalDate.now(ZONA);
-    List<DocumentoExtraidoDTO> extraidos = extractados.cargar(caseId, tenantId);
-    Map<String, DocumentoExtraidoDTO> porTipo = indexarPorTipo(extraidos);
+    List<DocRef> refs =
+        docs.stream()
+            .map(
+                d ->
+                    new DocRef(
+                        d.getId(),
+                        d.getName(),
+                        d.getDocType(),
+                        d.getComparecienteId(),
+                        d.getId() == null ? null : d.getId().toString()))
+            .toList();
     List<Compareciente> comparecientes =
         comparecienteRepo.findByTenantIdAndExpedienteIdOrderByParteAscOrdenAsc(tenantId, caseId);
+    return calcularRefs(
+        tenantId, refs, extractados.cargar(caseId, tenantId), comparecientes, requisitos);
+  }
 
+  /**
+   * Borrador (fase 5): vigencias desde el último estudio IA guardado, sin expediente persistido.
+   * El id del documento es null porque el borrador aún no tiene {@code LegalDocument}.
+   */
+  public List<ResultadoVigencia> calcularDesdeEstudio(
+      UUID tenantId,
+      List<DocumentoExtraidoDTO> extraidos,
+      List<RequisitosService.RequisitoAplicable> requisitos) {
+    LocalDate hoy = LocalDate.now(ZONA);
     List<ResultadoVigencia> out = new ArrayList<>();
-    for (LegalDocument doc : docs) {
-      String tipo = doc.getDocType();
-      if (!StringUtils.hasText(tipo) || LegalDocument.TIPO_OTRO.equals(tipo.trim())) {
+    for (DocumentoExtraidoDTO e : extraidos) {
+      if (e == null || !StringUtils.hasText(e.tipoDocumento())) {
         continue;
       }
-      String t = tipo.trim().toUpperCase(Locale.ROOT);
-      DocumentoExtraidoDTO extraido = porTipo.get(t);
-      UUID cid = doc.getComparecienteId();
-      Compareciente comp =
-          cid != null
-              ? comparecientes.stream().filter(c -> c.getId().equals(cid)).findFirst().orElse(null)
-              : null;
-      int maxDias =
-          requisitos.stream()
-              .filter(r -> t.equals(r.tipo()))
-              .mapToInt(RequisitosService.RequisitoAplicable::maxValidityDays)
-              .findFirst()
-              .orElse(0);
-      out.add(calcularDocumento(doc, t, extraido, comp, maxDias, hoy, tenantId));
+      String t = e.tipoDocumento().trim().toUpperCase(Locale.ROOT);
+      if (LegalDocument.TIPO_OTRO.equals(t)) {
+        continue;
+      }
+      DocRef doc = new DocRef(null, e.nombre(), t, null, e.documentoId());
+      out.add(calcularDocumento(doc, t, e, null, maxDias(requisitos, t), hoy, tenantId));
     }
     return List.copyOf(out);
   }
 
+  private List<ResultadoVigencia> calcularRefs(
+      UUID tenantId,
+      List<DocRef> refs,
+      List<DocumentoExtraidoDTO> extraidos,
+      List<Compareciente> comparecientes,
+      List<RequisitosService.RequisitoAplicable> requisitos) {
+    LocalDate hoy = LocalDate.now(ZONA);
+    Map<String, DocumentoExtraidoDTO> porId = indexarPorDocumentoId(extraidos);
+    List<ResultadoVigencia> out = new ArrayList<>();
+    for (DocRef doc : refs) {
+      String tipo = doc.tipo();
+      if (!StringUtils.hasText(tipo) || LegalDocument.TIPO_OTRO.equals(tipo.trim())) {
+        continue;
+      }
+      String t = tipo.trim().toUpperCase(Locale.ROOT);
+      DocumentoExtraidoDTO extraido = doc.extraidoId() == null ? null : porId.get(doc.extraidoId());
+      if (extraido == null) {
+        // Respaldo por tipo: solo si hay un único extraído de ese tipo.
+        List<DocumentoExtraidoDTO> delTipo =
+            extraidos.stream()
+                .filter(e -> e != null && t.equals(norm(e.tipoDocumento())))
+                .toList();
+        extraido = delTipo.size() == 1 ? delTipo.get(0) : null;
+      }
+      UUID cid = doc.comparecienteId();
+      Compareciente comp =
+          cid != null
+              ? comparecientes.stream().filter(c -> c.getId().equals(cid)).findFirst().orElse(null)
+              : null;
+      out.add(calcularDocumento(doc, t, extraido, comp, maxDias(requisitos, t), hoy, tenantId));
+    }
+    return List.copyOf(out);
+  }
+
+  private static int maxDias(List<RequisitosService.RequisitoAplicable> requisitos, String tipo) {
+    return requisitos.stream()
+        .filter(r -> tipo.equals(r.tipo()))
+        .mapToInt(RequisitosService.RequisitoAplicable::maxValidityDays)
+        .findFirst()
+        .orElse(0);
+  }
+
   private ResultadoVigencia calcularDocumento(
-      LegalDocument doc,
+      DocRef doc,
       String tipo,
       DocumentoExtraidoDTO extraido,
       Compareciente comp,
@@ -163,19 +222,19 @@ public class VigenciaDocumentoService {
   }
 
   /** Sin fecha, fecha ambigua o vencimiento = fecha + {@code dias}. */
-  private ResultadoVigencia porFecha(LegalDocument doc, String tipo, Fecha fecha, int dias, LocalDate hoy) {
+  private ResultadoVigencia porFecha(DocRef doc, String tipo, Fecha fecha, int dias, LocalDate hoy) {
     if (fecha == null) {
       return sinFecha(doc, tipo);
     }
     if (fecha.ambigua()) {
       return new ResultadoVigencia(
-          doc.getId(), tipo, doc.getName(), EstadoVigencia.FECHA_AMBIGUA,
+          doc.id(), tipo, doc.nombre(), EstadoVigencia.FECHA_AMBIGUA,
           "Fecha ambigua (día/mes): confirme la fecha del documento.", null);
     }
     return evaluar(doc, tipo, fecha.valor().plusDays(dias), hoy);
   }
 
-  private ResultadoVigencia vigenciaPapeleta(LegalDocument doc, UUID tenantId, LocalDate hoy) {
+  private ResultadoVigencia vigenciaPapeleta(DocRef doc, UUID tenantId, LocalDate hoy) {
     String ultimoRaw =
         tenantParameters.getValue(
             tenantId,
@@ -196,35 +255,35 @@ public class VigenciaDocumentoService {
   }
 
   private ResultadoVigencia desdeEmision(
-      LegalDocument doc, String tipo, DocumentoExtraidoDTO extraido, LocalDate hoy, int dias) {
+      DocRef doc, String tipo, DocumentoExtraidoDTO extraido, LocalDate hoy, int dias) {
     return porFecha(doc, tipo, fechaCampo(extraido, "fechaEmision"), dias, hoy);
   }
 
-  private ResultadoVigencia evaluar(LegalDocument doc, String tipo, LocalDate vence, LocalDate hoy) {
+  private ResultadoVigencia evaluar(DocRef doc, String tipo, LocalDate vence, LocalDate hoy) {
     if (!hoy.isAfter(vence.minusDays(DIAS_POR_VENCER + 1))) {
       return ok(doc, tipo, "Vigente hasta " + vence.format(FMT) + ".", vence.format(FMT));
     }
     if (!hoy.isAfter(vence)) {
       return new ResultadoVigencia(
-          doc.getId(), tipo, doc.getName(),
+          doc.id(), tipo, doc.nombre(),
           EstadoVigencia.POR_VENCER,
           "Vence pronto: " + vence.format(FMT) + ".",
           vence.format(FMT));
     }
     return new ResultadoVigencia(
-        doc.getId(), tipo, doc.getName(),
+        doc.id(), tipo, doc.nombre(),
         EstadoVigencia.VENCIDO,
         "Venció el " + vence.format(FMT) + ".",
         vence.format(FMT));
   }
 
-  private ResultadoVigencia ok(LegalDocument doc, String tipo, String msg, String fecha) {
-    return new ResultadoVigencia(doc.getId(), tipo, doc.getName(), EstadoVigencia.VIGENTE, msg, fecha);
+  private ResultadoVigencia ok(DocRef doc, String tipo, String msg, String fecha) {
+    return new ResultadoVigencia(doc.id(), tipo, doc.nombre(), EstadoVigencia.VIGENTE, msg, fecha);
   }
 
-  private ResultadoVigencia sinFecha(LegalDocument doc, String tipo) {
+  private ResultadoVigencia sinFecha(DocRef doc, String tipo) {
     return new ResultadoVigencia(
-        doc.getId(), tipo, doc.getName(), EstadoVigencia.SIN_FECHA,
+        doc.id(), tipo, doc.nombre(), EstadoVigencia.SIN_FECHA,
         "Vigencia no indicada en el documento.", null);
   }
 
@@ -315,13 +374,18 @@ public class VigenciaDocumentoService {
     };
   }
 
-  private Map<String, DocumentoExtraidoDTO> indexarPorTipo(List<DocumentoExtraidoDTO> docs) {
+  /** Índice por documentoId: cada documento usa sus propios datosClave (no se pisan por tipo). */
+  private static Map<String, DocumentoExtraidoDTO> indexarPorDocumentoId(List<DocumentoExtraidoDTO> docs) {
     Map<String, DocumentoExtraidoDTO> out = new LinkedHashMap<>();
     for (DocumentoExtraidoDTO d : docs) {
-      if (StringUtils.hasText(d.tipoDocumento())) {
-        out.putIfAbsent(d.tipoDocumento().trim().toUpperCase(Locale.ROOT), d);
+      if (d != null && StringUtils.hasText(d.documentoId())) {
+        out.putIfAbsent(d.documentoId().trim(), d);
       }
     }
     return out;
+  }
+
+  private static String norm(String tipo) {
+    return tipo == null ? null : tipo.trim().toUpperCase(Locale.ROOT);
   }
 }

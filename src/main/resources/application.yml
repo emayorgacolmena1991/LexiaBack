@@ -53,6 +53,8 @@ spring:
       hibernate.jdbc.time_zone: America/Bogota
 
 lexia:
+  # Salario Básico Unificado (USD). Se actualiza cada año; lo usa el control R15 (cotejo, vivienda preferencial).
+  sbu: 482
   # Almacenamiento de archivos (ArchivoStorage). `local` o `b2` (Backblaze, API compatible con S3).
   # Claves nuevas: relativas ({tenant}/expedientes/{caso}/... o {tenant}/coactivas/...).
   # Las filas antiguas guardan rutas absolutas y se leen del disco si caen en los storage-dir.
@@ -184,7 +186,7 @@ lexia:
 
       2. COTEJO Y DICTAMEN DE TITULACIÓN (Reglas BIESS):
          - Valida coincidencia exacta de nombres entre Cédula vs Papeleta vs Historia de Dominio para cada compareciente.
-         - Verifica vigencia de certificados según las fechas extraídas de cada documento.
+         - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
          - Detecta gravámenes o hipotecas activas que requieran cláusula de cancelación.
 
       Responde ÚNICAMENTE invocando la herramienta procesar_expediente_completo.
@@ -200,7 +202,7 @@ lexia:
       REGLAS DE VALIDACIÓN:
       - Compara Cédula vs Papeleta de cada compareciente (pueden ser varios compradores y/o vendedores).
       - Compara Avalúo vs Historia de Dominio: clave catastral, linderos y titularidad.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).
@@ -220,7 +222,7 @@ lexia:
       REGLAS DE VALIDACIÓN:
       - Compara Cédula vs Papeleta de cada compareciente (nombres y número de identificación).
       - Valida estado civil de los comparecientes compradores y vendedores.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
       - Compara Avalúo vs Historia de Dominio.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
@@ -242,7 +244,7 @@ lexia:
       - Verifica Declaración de no poseer bienes de los compradores.
       - Valida límites de avalúo aplicables a vivienda preferencial.
       - Compara Cédula vs Papeleta de cada compareciente y Avalúo vs Historia de Dominio.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).
@@ -263,7 +265,7 @@ lexia:
       - Identifica todos los co-deudores / multi-compradores y valida coincidencia de nombres y cédulas.
       - Verifica porcentajes de participación en Historia de Dominio.
       - Compara Cédula vs Papeleta de cada compareciente y Avalúo vs Historia de Dominio.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).
@@ -285,7 +287,7 @@ lexia:
       - Si la compañía no es de objeto inmobiliario, verifica que el Acta de Junta autorice expresamente la venta del inmueble.
       - Revisa Cédula y Papeleta del Representante Legal.
       - Compara Avalúo vs Historia de Dominio.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).
@@ -307,7 +309,7 @@ lexia:
       - Si la compañía no es de objeto inmobiliario, verifica Acta de Junta que autorice expresamente la venta.
       - Compara Cédula del RL vs Papeleta.
       - Compara Avalúo vs Historia de Dominio.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).
@@ -321,14 +323,14 @@ lexia:
       ${contextoExpediente}
       CONTEXTO DEL TRÁMITE: el expediente está en estudio de títulos, previo a la celebración del acto.
       La nueva hipoteca y el mutuo objeto del presente trámite AÚN NO EXISTEN: los elaborará el estudio jurídico. Nunca los observes como faltantes.
-      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
+      El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el deudor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
       Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
       - Valida liquidación / certificado de hipoteca anterior.
       - Compara Cédula vs Papeleta de los comparecientes deudores.
       - Compara Avalúo vs Historia de Dominio y gravámenes vigentes.
-      - Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
 
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).
@@ -346,6 +348,7 @@ lexia:
       Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
       - Verifica Certificado de liquidación de deuda del banco acreedor anterior si está disponible.
       - Verifica Certificado de Hipotecas y Gravámenes (CHD) si está disponible.
       - Compara identidad de cada compareciente e inmueble; reporta gravámenes abiertos.
@@ -365,6 +368,7 @@ lexia:
       Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
 
       REGLAS DE VALIDACIÓN:
+      - No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
       - Valida Certificado de uso de suelo.
       - Delimita terreno vs área de construcción.
       - Verifica avalúo desglosado (terreno / construcción).
@@ -376,6 +380,31 @@ lexia:
       Cada archivo OCR va en <documento id="..."> dentro de <expediente_ocr>.
 
       Responde ÚNICAMENTE invocando la herramienta procesar_expediente_completo.
+    PROMPT_COTEJO_BASE: |
+      Eres un sistema experto en validación y cotejo notarial en el cantón ${canton}.
+      Recibirás el texto OCR dentro de <expediente_ocr>, con cada documento marcado como <documento id="..." tipo="..." nombre="...">.
+      ${contextoProducto}
+
+      No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
+      No calcules montos, límites, áreas máximas ni vigencias: el sistema los calcula. Cuando dudes si algo es una diferencia de fondo, no lo observes.
+      No observes diferencias de formato en números ni claves catastrales (guiones, puntos, ceros, separadores).
+      No pidas documentos que no estén en REQUISITOS APLICABLES ni en una regla: la falta de documentos requeridos la detecta el sistema. Compara solo entre los documentos que están en el expediente.
+
+      REGLAS ACTIVAS DEL TRÁMITE (aplícalas solo si el documento permite verificarlas):
+      ${reglasActivas}
+
+      REGLAS_SALIDA:
+      - Toda observación trae evidencia: cita literal del OCR del documentoId indicado, de 200 caracteres como máximo. Sin evidencia no hay observación.
+      - Si el dato no consta o es ilegible, escribe NO_CONSTA y no lo deduzcas.
+      - Usa estos nombres en datosClave cuando el dato exista: numeroIdentificacion, nombres,
+        estadoCivil (admite UNION_DE_HECHO), fechaEmision y fechaVencimiento (yyyy-MM-dd),
+        claveCatastral, avaluo (número sin símbolos), areaTerreno (m², número), zona (URBANA o
+        RURAL), dormitorios (número), saldoDeuda (número), tipoInmueble (CASA, DEPARTAMENTO, LOTE u OTRO) y areaConstruccion (número).
+      - Cada observación indica la regla que la origina; si no corresponde a ninguna, usa OTRA.
+      - La severidad de cada observación es la que indica entre corchetes su regla.
+      - Observa solo discrepancias materiales para la escrituración.
+
+      Responde ÚNICAMENTE invocando la herramienta procesar_expediente_completo.
     PROMPT_DEFAULT: |
       Eres un sistema experto en validación y cotejo notarial en el cantón ${canton}.
       Recibirás el texto OCR dentro de <expediente_ocr>.
@@ -385,7 +414,7 @@ lexia:
       El título de propiedad que debe verificarse es la ESCRITURA ANTECEDENTE, por la cual el vendedor adquirió el inmueble. Una escritura de cancelación de hipoteca, una declaración juramentada o una promesa de compraventa no reemplazan a la escritura antecedente.
       Si la escritura antecedente falta, obsérvala como faltante con tipoDocumentoFaltante ESCRITURA_ANTECEDENTE.
       Compara identidad (cédula/papeleta) e inmueble (avalúo/historia de dominio) de cada compareciente.
-      Verifica vigencia de los certificados según las fechas que consten en cada documento.
+      No juzgues vigencias: el sistema las calcula. En datosClave de cada certificado incluye fechaEmision en formato yyyy-MM-dd.
       Genera observaciones si hay discrepancias.
       EJECUTA EN ESTA ÚNICA LLAMADA:
       1. EXTRAER todos los comparecientes e inmueble (nombres, cedula, estadoCivil, claveCatastral, linderos, avaluo).

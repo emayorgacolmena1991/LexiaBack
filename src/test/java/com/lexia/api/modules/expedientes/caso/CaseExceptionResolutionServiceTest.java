@@ -28,6 +28,7 @@ class CaseExceptionResolutionServiceTest {
   @Mock private CaseNoteRepository caseNotes;
   @Mock private CaseActionRepository caseActions;
   @Mock private AuthorizationService authorization;
+  @Mock private EvaluacionHuella evaluacionHuella;
 
   @InjectMocks private CaseExceptionResolutionService resolutionService;
 

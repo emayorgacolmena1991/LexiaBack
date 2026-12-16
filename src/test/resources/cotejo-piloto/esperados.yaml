@@ -1,0 +1,89 @@
+# Esperados del piloto de cotejo. Sin nombres, cédulas ni direcciones: solo ids de expediente,
+# códigos de regla, tipos, severidad y palabras clave (sin tildes, minúsculas).
+# Criterios: debe / no_debe (una observación que cumple todos los campos indicados),
+# estado (lista de estados aceptados), max_duplicados (por defecto 0).
+casos:
+  - id: caso1
+    expediente: a63a2183-2333-4599-8724-6b2072c4d08f
+    producto: VIV_TERMINADA_IND
+    estado: [CON_OBSERVACIONES]
+    debe:
+      - {tipo: FALTANTE, contiene: [avaluo]}
+    no_debe:
+      - {severidad: HIGH}
+      - {regla: R07}
+      - {regla: R06}
+
+  - id: caso2
+    expediente: 31734fef-4d07-4732-8529-99258cc55770
+    producto: VIV_TERMINADA_COMPANIA
+    estado: [RECHAZADO]
+    debe:
+      - {regla: R03, severidad: HIGH}
+    no_debe:
+      - {regla: R05, contiene: [formato]}
+      - {contiene: [prohibicion, cancelad]}
+
+  - id: caso3
+    expediente: 83326e8f-1c4f-46eb-918e-f4b3ecad6ac7
+    producto: VIV_TERMINADA_COMPANIA
+    estado: [CON_OBSERVACIONES]
+    debe:
+      - {tipo: FALTANTE, contiene: [escritura, antecedente]}
+    no_debe:
+      - {severidad: HIGH}
+      - {regla: R05, contiene: [formato]}
+
+  - id: caso4
+    expediente: 712831a9-b896-4430-bb54-99f669644f65
+    producto: VIV_TERMINADA_IND
+    estado: [CON_OBSERVACIONES, RECHAZADO]
+    debe:
+      - {regla: R19, severidad: HIGH}
+      - {regla: R20, contiene: [construccion]}
+      - {regla: R07}
+    no_debe:
+      - {regla: R05, contiene: [formato]}
+
+  - id: caso5
+    expediente: 1b140469-8048-4aa9-a268-671e2edcf3dd
+    producto: VIV_TERMINADA_PREF
+    estado: [CON_OBSERVACIONES]
+    debe:
+      - {tipo: FALTANTE, contiene: [escritura, antecedente]}
+    no_debe:
+      - {regla: R05, contiene: [formato]}
+
+  - id: caso6
+    expediente: 56490a8b-9f23-433a-911e-e09b72275687
+    producto: VIV_HIPOTECADA_BIESS
+    estado: [CON_OBSERVACIONES]
+    # R11 tolerada: la compradora firma ella misma; la autorización simple es solo para el trámite de
+    # crédito en el BIESS. No se exige ni se prohíbe.
+    debe:
+      - {tipo: FALTANTE, contiene: [papeleta]}
+    no_debe:
+      - {contiene: [avaluo, no esta]}
+      - {regla: R06, severidad: HIGH}
+      - {regla: R13, severidad: HIGH}
+
+  - id: caso7
+    expediente: 31f2a07b-d846-4457-9401-eed2f02baeb9
+    producto: VIV_HIPOTECADA_BIESS
+    estado: [CON_OBSERVACIONES]
+    debe:
+      - {tipo: FALTANTE, contiene: [cedula]}
+      - {tipo: FALTANTE, contiene: [papeleta]}
+      - {regla: R04, severidad: MEDIUM}
+    no_debe:
+      - {regla: R05, contiene: [formato]}
+
+  - id: caso8
+    expediente: 85520bc1-6b8c-49f1-9f69-ee517c54e5f6
+    producto: SUSTITUCION_HIPOTECA
+    estado: [CON_OBSERVACIONES, RECHAZADO]
+    debe:
+      - {regla: R05, severidad: HIGH}
+      - any: [{regla: R03, severidad: HIGH}, {regla: R14, severidad: HIGH}]
+      - {tipo: FALTANTE, contiene: [historia, dominio]}
+      - {tipo: FALTANTE, contiene: [escritura, antecedente]}

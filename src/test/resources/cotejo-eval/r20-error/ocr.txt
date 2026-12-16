@@ -1,0 +1,57 @@
+<expediente_ocr>
+<documento id="d1" tipo="CEDULA" nombre="cedula_comprador.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Fecha de nacimiento: 12/03/1985
+Estado civil: SOLTERA
+Fecha de expedición: 02/02/2024
+Fecha de vencimiento: 02/02/2034
+</documento>
+<documento id="d2" tipo="CEDULA" nombre="cedula_vendedor.pdf">
+REPÚBLICA DEL ECUADOR
+CÉDULA DE IDENTIDAD
+Número: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Fecha de nacimiento: 20/07/1978
+Estado civil: SOLTERO
+Fecha de expedición: 10/05/2023
+Fecha de vencimiento: 10/05/2033
+</documento>
+<documento id="d3" tipo="PAPELETA" nombre="papeleta_comprador.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1712345675
+Apellidos y nombres: ARÉVALO TORRES MARÍA LUCÍA
+Junta: 0034 Guayaquil
+</documento>
+<documento id="d4" tipo="PAPELETA" nombre="papeleta_vendedor.pdf">
+CERTIFICADO DE VOTACIÓN
+Cédula: 1023456781
+Apellidos y nombres: PAREDES LUNA JORGE ENRIQUE
+Junta: 0112 Guayaquil
+</documento>
+<documento id="d5" tipo="HISTORIA_DOMINIO" nombre="historia_dominio.pdf">
+CERTIFICADO DE HISTORIA DE DOMINIO. Fecha de emisión: 01/12/2026.
+Clave catastral: 0901150100100020. Propietario inscrito: PAREDES LUNA JORGE ENRIQUE, cédula 1023456781.
+Título inscrito: compraventa otorgada el 15/06/2015, inscrita el 20/06/2015.
+Gravámenes vigentes: ninguno. Prohibiciones de enajenar: ninguna.
+</documento>
+<documento id="d6" tipo="ESCRITURA_ANTECEDENTE" nombre="escritura_antecedente.pdf">
+ESCRITURA PÚBLICA DE COMPRAVENTA. Vendedor: PAREDES LUNA JORGE ENRIQUE. Clave catastral: 0901150100100020.
+Inmueble: departamento ubicado en Guayaquil. Área de terreno: 80,00 m2.
+Linderos: Norte, con pasaje; Sur, con lote 12; Este, con lote 10; Oeste, con calle principal.
+</documento>
+<documento id="d7" tipo="AVALUO" nombre="avaluo.pdf">
+INFORME DE AVALÚO. Clave catastral: 0901150100100020. Fecha: 01/12/2026.
+Área de terreno: 80,00 m2. Valor del terreno: 20000.00. Avalúo total: 20000.00.
+</documento>
+<documento id="d8" tipo="PREDIAL" nombre="predial_2026.pdf">
+IMPUESTO PREDIAL 2026. Clave catastral: 0901150100100020. Propietario: PAREDES LUNA JORGE ENRIQUE.
+Valor de la propiedad: 65000.00. Estado: pagado.
+</documento>
+<documento id="d9" tipo="FICHA_CATASTRAL" nombre="ficha_catastral.pdf">
+FICHA CATASTRAL. Clave catastral: 0901150100100020. Zona: URBANA. Tipo de inmueble: DEPARTAMENTO.
+Área de terreno: 80,00 m2. Área de construcción: 75,50 m2.
+</documento>
+</expediente_ocr>
