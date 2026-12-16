@@ -19,7 +19,7 @@ COMMENT ON TABLE control.municipal_portal_config IS
     'Configuración del portal externo (URLs OAuth estables; el authorize completo se arma en runtime).';
 
 CREATE TABLE control.municipal_portal_credential (
-    notary_tenant_id        UUID PRIMARY KEY REFERENCES app.tenant (id) ON DELETE CASCADE,
+    notary_tenant_id        UUID PRIMARY KEY REFERENCES control.tenant (id) ON DELETE CASCADE,
     portal_code             VARCHAR(64) NOT NULL REFERENCES control.municipal_portal_config (code),
     logon_identifier        VARCHAR(64) NOT NULL,
     password_ciphertext     TEXT NOT NULL,
