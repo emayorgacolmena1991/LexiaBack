@@ -149,7 +149,7 @@ public class NotaryCrossTenantService {
         assignments.findByTenantIdAndActiveTrueOrderByCreatedAtAsc(firmId).stream()
             .map(NotaryFirmAssignment::getNotaryTenantId)
             .collect(Collectors.toSet());
-    return profiles.findListedForFirm(firmId).stream()
+    return profiles.findByListedTrueOrderByCantonAscOfficialNameAsc().stream()
         .map(
             p -> {
               Tenant t = tenants.findById(p.getTenantId()).orElse(null);
