@@ -25,4 +25,7 @@ public interface NotaryRemisionRepository extends JpaRepository<NotaryRemision, 
 
   List<NotaryRemision> findByNotaryTenantIdAndEstadoOrderByEmitidoEnDesc(
       UUID notaryTenantId, String estado);
+
+  List<NotaryRemision> findByNotaryTenantIdAndEstadoInOrderByEmitidoEnDesc(
+      UUID notaryTenantId, Collection<String> estados);
 }
