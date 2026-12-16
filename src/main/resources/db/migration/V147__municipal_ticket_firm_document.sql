@@ -1,0 +1,5 @@
+ALTER TABLE control.municipal_ticket_track
+    ADD COLUMN IF NOT EXISTS firm_legal_document_id UUID;
+
+COMMENT ON COLUMN control.municipal_ticket_track.firm_legal_document_id IS
+    'Documento del expediente bufete con la orden de pago descargada del portal.';

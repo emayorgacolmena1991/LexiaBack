@@ -50,4 +50,10 @@ public final class CoactivaDelegadoDtos {
       @Size(max = 120) String resolucionNumero, LocalDate resolucionFecha) {}
 
   public record CatalogosResponse(List<OficinaItem> oficinas, List<DelegadoItem> delegados) {}
+
+  /** Siglas y entidad del número de oficio de este tenant. Null si todavía no están configuradas. */
+  public record NumeracionOficioItem(String siglas, String entidad) {}
+
+  public record NumeracionOficioRequest(
+      @NotBlank @Size(max = 10) String siglas, @NotBlank @Size(max = 80) String entidad) {}
 }

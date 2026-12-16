@@ -102,6 +102,17 @@ lexia:
       # Código de oficina → número de zonal, p. ej. "PORTOVIEJO=4,CHONE=4".
       zonales: ${LEXIA_COACTIVAS_ZONALES:}
       zona-horaria: ${LEXIA_COACTIVAS_ZONA_HORARIA:America/Guayaquil}
+  notary:
+    municipal:
+      enabled: ${LEXIA_MUNICIPAL_SWEEP_ENABLED:true}
+      sweep-interval-ms: ${LEXIA_MUNICIPAL_SWEEP_MS:300000}
+      min-wait-after-send-minutes: ${LEXIA_MUNICIPAL_MIN_WAIT_MIN:180}
+      recheck-interval-minutes: ${LEXIA_MUNICIPAL_RECHECK_MIN:30}
+      max-tracks-per-sweep: ${LEXIA_MUNICIPAL_MAX_TRACKS:40}
+      portal-client: ${LEXIA_MUNICIPAL_PORTAL_CLIENT:stub}
+      playwright-headless: ${LEXIA_MUNICIPAL_PW_HEADLESS:true}
+      playwright-timeout-ms: ${LEXIA_MUNICIPAL_PW_TIMEOUT_MS:120000}
+      playwright-browser-channel: ${LEXIA_MUNICIPAL_PW_CHANNEL:}
   expedientes:
     storage-dir: ${LEXIA_EXPEDIENTES_DIR:./data/expedientes}
     # Borradores en memoria (con sus archivos) sin uso durante estas horas se descartan.

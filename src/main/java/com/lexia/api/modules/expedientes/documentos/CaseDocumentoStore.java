@@ -92,6 +92,70 @@ public class CaseDocumentoStore {
     return context(rawId) != null;
   }
 
+  /** Contexto para jobs sin sesión HTTP (p. ej. ticket municipal automático). */
+  @Transactional(readOnly = true)
+  public java.util.Optional<CaseFileContext> contextSinSesion(UUID tenantId, UUID caseId) {
+    if (tenantId == null || caseId == null) {
+      return java.util.Optional.empty();
+    }
+    LegalCase legalCase =
+        legalCases.findByIdAndTenantIdAndDeletedAtIsNull(caseId, tenantId).orElse(null);
+    if (legalCase == null) {
+      return java.util.Optional.empty();
+    }
+    WritingFile writing =
+        writingFiles
+            .findByCaseIdAndTenantIdAndDeletedAtIsNull(legalCase.getId(), tenantId)
+            .orElse(null);
+    String product =
+        writing != null && StringUtils.hasText(writing.getProductCode())
+            ? writing.getProductCode()
+            : legalCase.getProductCode();
+    String canton = writing == null ? null : writing.getCanton();
+    String modeName =
+        writing != null && StringUtils.hasText(writing.getIngestionMode())
+            ? writing.getIngestionMode()
+            : legalCase.getIngestionMode();
+    return java.util.Optional.of(
+        new CaseFileContext(
+            legalCase.getId(), tenantId, product, canton, IngestionMode.from(modeName)));
+  }
+
+  /**
+   * Adjunta un PDF al expediente bufete desde un proceso automático (sin AuthContext). Devuelve el
+   * id del documento creado.
+   */
+  @Transactional
+  public UUID adjuntarIntegracion(
+      UUID tenantId,
+      UUID caseId,
+      UUID uploadedByUserId,
+      String original,
+      String mime,
+      byte[] bytes,
+      String observacion) {
+    CaseFileContext ctx =
+        contextSinSesion(tenantId, caseId)
+            .orElseThrow(() -> ApiException.notFound("Expediente no encontrado."));
+    LegalDocument doc = LegalDocument.create(ctx.tenantId(), ctx.caseId(), original, null);
+    doc.classify(LegalDocument.TIPO_OTRO);
+    doc.describirOtro("Orden de pago municipal");
+    doc.registrarCarga(
+        uploadedByUserId,
+        StringUtils.hasText(observacion) ? observacion.trim() : "Ticket portal municipal");
+    ExpedienteDocumentoStorage.Stored stored =
+        storage.guardarVersion(
+            ctx.tenantId(), ctx.caseId(), doc.getId(), 1, original, mime, bytes);
+    storage.borrarSiHayRollback(stored.clave());
+    documents.save(doc);
+    versions.save(
+        DocumentVersion.upload(
+            ctx.tenantId(), doc.getId(), 1, mime, stored.sha256(), stored.clave()));
+    seguimiento.ifAvailable(
+        service -> service.documentoSubido(ctx.caseId(), ctx.tenantId(), original));
+    return doc.getId();
+  }
+
   @Transactional(readOnly = true)
   public List<DocumentoCargadoDTO> listar(CaseFileContext ctx) {
     List<DocumentoCargadoDTO> rows = new ArrayList<>();
