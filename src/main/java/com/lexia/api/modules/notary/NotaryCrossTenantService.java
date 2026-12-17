@@ -184,6 +184,10 @@ public class NotaryCrossTenantService {
     if (existing.isPresent() && existing.get().isActive()) {
       throw NotaryBusinessException.conflict("Ya existe un vínculo activo con esta notaría.");
     }
+    if (existing.isPresent()
+        && NotaryPartnershipStatus.SUSPENDED.name().equals(existing.get().getStatus())) {
+      throw NotaryBusinessException.conflict("El vínculo está suspendido por la notaría.");
+    }
     NotaryTenantProfile profile = profiles.findById(notaryTenantId).orElseThrow();
     TenantNotaryPartnership partnership =
         existing.orElseGet(
@@ -191,6 +195,10 @@ public class NotaryCrossTenantService {
                 partnerships.save(
                     TenantNotaryPartnership.request(
                         firmId, notaryTenantId, profile.getContactEmail())));
+    if (NotaryPartnershipStatus.REJECTED.name().equals(partnership.getStatus())) {
+      partnership.reopen();
+      partnerships.save(partnership);
+    }
     if (NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
       audit(firmId, "NOTARY_PARTNERSHIP_REQUESTED", partnership.getId());
     }
@@ -201,18 +209,40 @@ public class NotaryCrossTenantService {
   public NotaryDtos.PartnershipDto approvePartnership(UUID partnershipId) {
     authorization.requirePermission("notaria:partnership:gestionar");
     UUID notaryId = AuthContext.require().tenantId();
-    // Un vínculo de otra notaría no existe para quien no es su destino: 404, igual que uno inexistente.
-    TenantNotaryPartnership partnership =
-        partnerships
-            .findById(partnershipId)
-            .filter(p -> p.getNotaryTenantId().equals(notaryId))
-            .orElseThrow(() -> NotaryBusinessException.notFound("Vínculo no encontrado."));
+    TenantNotaryPartnership partnership = vinculoDeLaNotaria(partnershipId, notaryId);
+    if (!NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
+      throw NotaryBusinessException.conflict("Solo se puede aprobar un vínculo pendiente.");
+    }
     partnership.approve();
     partnerships.save(partnership);
     audit(notaryId, "NOTARY_PARTNERSHIP_APPROVED", partnershipId);
     String name =
         profiles.findById(notaryId).map(NotaryTenantProfile::getOfficialName).orElse("");
     return toPartnershipDto(partnership, name);
+  }
+
+  @Transactional
+  public NotaryDtos.PartnershipDto rechazarPartnership(UUID partnershipId) {
+    authorization.requirePermission("notaria:partnership:gestionar");
+    UUID notaryId = AuthContext.require().tenantId();
+    TenantNotaryPartnership partnership = vinculoDeLaNotaria(partnershipId, notaryId);
+    if (!NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
+      throw NotaryBusinessException.conflict("Solo se puede rechazar un vínculo pendiente.");
+    }
+    partnership.reject();
+    partnerships.save(partnership);
+    audit(notaryId, "NOTARY_PARTNERSHIP_REJECTED", partnershipId);
+    String name =
+        profiles.findById(notaryId).map(NotaryTenantProfile::getOfficialName).orElse("");
+    return toPartnershipDto(partnership, name);
+  }
+
+  /** Un vínculo de otra notaría no existe para quien no es su destino: 404, igual que uno inexistente. */
+  private TenantNotaryPartnership vinculoDeLaNotaria(UUID partnershipId, UUID notaryId) {
+    return partnerships
+        .findById(partnershipId)
+        .filter(p -> p.getNotaryTenantId().equals(notaryId))
+        .orElseThrow(() -> NotaryBusinessException.notFound("Vínculo no encontrado."));
   }
 
   @Transactional
@@ -370,7 +400,7 @@ public class NotaryCrossTenantService {
               throw NotaryBusinessException.conflict(
                   "Ya existe otra remisión abierta para este expediente.");
             });
-    ensurePartnershipAndAssignment(firmId, remision.getNotaryTenantId());
+    exigirVinculoActivo(firmId, remision.getNotaryTenantId());
     remision.reenviar(body.observacionesBufete());
     crearVersion(remision, body.observacionesBufete());
     audit(firmId, "NOTARY_REMISION_VERSION_CREATED", remision.getId());
@@ -525,12 +555,17 @@ public class NotaryCrossTenantService {
     return remision;
   }
 
-  private void ensurePartnershipAndAssignment(UUID firmId, UUID notaryTenantId) {
+  /** Reenvío y edición: exigen solo el vínculo activo (no la preferencia de asignación). */
+  private void exigirVinculoActivo(UUID firmId, UUID notaryTenantId) {
     partnerships
         .findByFirmTenantIdAndNotaryTenantId(firmId, notaryTenantId)
         .filter(TenantNotaryPartnership::isActive)
         .orElseThrow(
             () -> NotaryBusinessException.conflict("No hay vínculo activo con la notaría."));
+  }
+
+  private void ensurePartnershipAndAssignment(UUID firmId, UUID notaryTenantId) {
+    exigirVinculoActivo(firmId, notaryTenantId);
     assignments
         .findByTenantIdAndNotaryTenantId(firmId, notaryTenantId)
         .filter(NotaryFirmAssignment::isActive)
@@ -641,12 +676,8 @@ public class NotaryCrossTenantService {
     return remision;
   }
 
-  /** Lectura del bufete: enviar, asignar o leer. Escribir sigue exigiendo enviar. */
   private void exigirLecturaDelBufete() {
-    if (!authorization.hasPermission("escrituracion:notaria:asignar")
-        && !authorization.hasPermission("notaria:remision:leer")) {
-      authorization.requirePermission("escrituracion:notaria:enviar");
-    }
+    RemisionesVisibles.exigirLecturaDelBufete(authorization);
   }
 
   /** Solo la notaría destino: para cualquier otro tenant, incluido el bufete, no existe. */

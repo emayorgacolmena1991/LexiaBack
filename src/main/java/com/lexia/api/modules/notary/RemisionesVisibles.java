@@ -1,6 +1,7 @@
 package com.lexia.api.modules.notary;
 
 import com.lexia.api.modules.auth.AuthContext;
+import com.lexia.api.modules.identity.AuthorizationService;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -32,5 +33,13 @@ final class RemisionesVisibles {
   static NotaryRemision deLaNotaria(NotaryRemisionRepository remisiones, UUID id) {
     UUID tenantId = tenantDeSesion();
     return visible(remisiones, id, remision -> tenantId.equals(remision.getNotaryTenantId()));
+  }
+
+  /** Lectura del bufete: enviar, asignar o leer. Escribir sigue exigiendo enviar. */
+  static void exigirLecturaDelBufete(AuthorizationService authorization) {
+    if (!authorization.hasPermission("escrituracion:notaria:asignar")
+        && !authorization.hasPermission("notaria:remision:leer")) {
+      authorization.requirePermission("escrituracion:notaria:enviar");
+    }
   }
 }

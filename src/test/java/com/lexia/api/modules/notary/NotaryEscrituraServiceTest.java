@@ -122,6 +122,7 @@ class NotaryEscrituraServiceTest {
             remisiones,
             versiones,
             escrituras,
+            mock(NotaryEscrituraCompartidaRepository.class),
             perfiles,
             logos,
             new DocxMinutaRenderer(),

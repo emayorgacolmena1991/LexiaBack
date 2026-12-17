@@ -69,6 +69,13 @@ public class TenantNotaryPartnership {
     updatedAt = Instant.now();
   }
 
+  /** Re-solicitud tras un rechazo: vuelve a pendiente para que la notaría lo revise de nuevo. */
+  public void reopen() {
+    status = NotaryPartnershipStatus.PENDING.name();
+    approvedAt = null;
+    updatedAt = Instant.now();
+  }
+
   public void suspend() {
     status = NotaryPartnershipStatus.SUSPENDED.name();
     suspendedAt = Instant.now();

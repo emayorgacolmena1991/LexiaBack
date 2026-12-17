@@ -95,6 +95,37 @@ public class NotaryController {
         .body(vista.pdf());
   }
 
+  @PostMapping("/remisiones/{id}/escrituras/{escrituraId}/compartir")
+  public NotaryDtos.EscrituraDto compartirEscritura(
+      @PathVariable UUID id, @PathVariable UUID escrituraId) {
+    return escrituras.compartir(id, escrituraId);
+  }
+
+  /** Lectura del bufete: solo escrituras que la notaría compartió. */
+  @GetMapping("/remisiones/{id}/escrituras-compartidas")
+  public List<NotaryDtos.EscrituraCompartidaDto> escriturasCompartidas(@PathVariable UUID id) {
+    return escrituras.compartidasConBufete(id);
+  }
+
+  @GetMapping("/remisiones/{id}/escrituras-compartidas/{escrituraId}/archivo")
+  public ResponseEntity<byte[]> archivoEscrituraCompartida(
+      @PathVariable UUID id, @PathVariable UUID escrituraId) {
+    return archivo(escrituras.archivoCompartido(id, escrituraId));
+  }
+
+  @GetMapping(
+      value = "/remisiones/{id}/escrituras-compartidas/{escrituraId}/preview",
+      produces = MediaType.APPLICATION_PDF_VALUE)
+  public ResponseEntity<byte[]> previewEscrituraCompartida(
+      @PathVariable UUID id, @PathVariable UUID escrituraId) {
+    DocxPdfConverter.Resultado vista = escrituras.previewCompartidoPdf(id, escrituraId);
+    return ResponseEntity.ok()
+        .header("X-Conversor", vista.conversor().name())
+        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"escritura-preview.pdf\"")
+        .contentType(MediaType.APPLICATION_PDF)
+        .body(vista.pdf());
+  }
+
   @PutMapping(value = "/perfil/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void subirLogo(@RequestParam("file") MultipartFile file) {
@@ -130,6 +161,11 @@ public class NotaryController {
   @PostMapping("/partnerships/{id}/aprobar")
   public NotaryDtos.PartnershipDto approvePartnership(@PathVariable UUID id) {
     return notary.approvePartnership(id);
+  }
+
+  @PostMapping("/partnerships/{id}/rechazar")
+  public NotaryDtos.PartnershipDto rechazarPartnership(@PathVariable UUID id) {
+    return notary.rechazarPartnership(id);
   }
 
   @PutMapping("/asignaciones/{notaryTenantId}")
