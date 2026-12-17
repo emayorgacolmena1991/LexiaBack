@@ -32,6 +32,7 @@ class StorageMigracionProcesadorTest {
     heredada = Files.createDirectories(base.resolve("viejo").resolve("expedientes"));
     paths = new StorageMigracionPaths(root, heredada);
     bucket = new MapStore();
+    Files.createDirectories(root.resolve(TENANT + "/expedientes/caso"));
   }
 
   @Test
@@ -53,13 +54,13 @@ class StorageMigracionProcesadorTest {
   void claveRelativaYaEnBucketNoSobrescribe() throws Exception {
     String clave = TENANT + "/a.pdf";
     Files.write(root.resolve(clave), new byte[] {9});
-    bucket.subir(clave, root.resolve(clave), "application/pdf");
+    bucket.map.put(clave, 1L); // ya en bucket con el mismo tamaño; subir() lanzaría si reintentara
 
     var salida =
         StorageMigracionProcesador.procesar(fila("1", clave, null, null), paths, bucket, false);
 
     assertEquals(StorageMigracionResultado.YA_ESTABA, salida.resultado());
-    assertEquals(9, bucket.tamano(clave));
+    assertEquals(1, bucket.tamano(clave));
   }
 
   @Test
@@ -80,7 +81,7 @@ class StorageMigracionProcesadorTest {
 
   @Test
   void rutaAbsolutaUnixHeredada() throws Exception {
-    Path vieja = heredada.resolve("tenant/caso/x.pdf");
+    Path vieja = heredada.resolve(TENANT + "/caso/x.pdf");
     Files.createDirectories(vieja.getParent());
     Files.write(vieja, new byte[] {1});
     String absoluta = vieja.toAbsolutePath().toString().replace('\\', '/');
@@ -89,7 +90,7 @@ class StorageMigracionProcesadorTest {
         StorageMigracionProcesador.procesar(fila("1", absoluta, null, null), paths, bucket, false);
 
     assertEquals(StorageMigracionResultado.ACTUALIZADA, salida.resultado());
-    assertEquals("tenant/caso/x.pdf", salida.claveDespues());
+    assertEquals(TENANT + "/caso/x.pdf", salida.claveDespues());
   }
 
   @Test
