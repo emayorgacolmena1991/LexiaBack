@@ -957,7 +957,7 @@ public class NotaryCrossTenantService {
       if (key == null || key.isBlank()) {
         continue;
       }
-      byte[] bytes = documentStorage.read(key);
+      byte[] bytes = documentStorage.readSiExiste(key).orElse(null);
       if (bytes == null || bytes.length == 0) {
         continue;
       }
@@ -976,7 +976,7 @@ public class NotaryCrossTenantService {
     if (storageRef == null || fileName == null) {
       return total;
     }
-    byte[] bytes = documentStorage.read(storageRef);
+    byte[] bytes = documentStorage.readSiExiste(storageRef).orElse(null);
     if (bytes == null || bytes.length == 0 || total + bytes.length > MAX_EMAIL_ATTACH_BYTES) {
       return total;
     }

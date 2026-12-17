@@ -104,7 +104,7 @@ public class NotaryLogoService {
   public byte[] logoParaRender(UUID notaryTenantId) {
     String ref =
         profiles.findById(notaryTenantId).map(NotaryTenantProfile::getLogoStorageRef).orElse(null);
-    return ref == null ? PIXEL_TRANSPARENTE.clone() : storage.read(ref);
+    return storage.readSiExiste(ref).orElseGet(PIXEL_TRANSPARENTE::clone);
   }
 
   private NotaryTenantProfile perfilDeSesion() {

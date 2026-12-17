@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +58,25 @@ public class ExpedienteDocumentoStorage {
 
   public byte[] read(String storageKey) {
     return archivos.leer(storageKey);
+  }
+
+  /**
+   * Bytes de un archivo auxiliar (adjunto de correo, PDF compuesto): vacío si la clave es nula o el
+   * archivo no existe (404), con WARN sin contenido. Otros errores (IO, clave inválida) se propagan.
+   */
+  public Optional<byte[]> readSiExiste(String storageKey) {
+    if (storageKey == null || storageKey.isBlank()) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(archivos.leer(storageKey));
+    } catch (ApiException ex) {
+      if (ex.getStatus() == HttpStatus.NOT_FOUND) {
+        LOG.warn("Storage archivo auxiliar ausente key={}", storageKey);
+        return Optional.empty();
+      }
+      throw ex;
+    }
   }
 
   /** Borra el archivo si la transacción en curso hace rollback; sin transacción no hace nada. */

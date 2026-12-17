@@ -3,8 +3,10 @@ package com.lexia.api.modules.notary;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
@@ -40,7 +42,12 @@ import com.lexia.api.modules.identity.AppUserRepository;
 import com.lexia.api.modules.identity.AuditEvent;
 import com.lexia.api.modules.identity.AuditEventRepository;
 import com.lexia.api.modules.identity.AuthorizationService;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lexia.api.modules.notifications.BrevoProperties;
+import com.lexia.api.modules.notifications.EmailAttachment;
 import com.lexia.api.modules.notifications.EmailNotificationService;
 import com.lexia.api.modules.tenancy.TenantRepository;
 import java.nio.file.Files;
@@ -56,6 +63,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -95,6 +104,8 @@ class NotaryRemisionVersionTest {
   private final Map<UUID, NotaryRemision> remisionesGuardadas = new HashMap<>();
   private ExpedienteDocumentoStorage storage;
   private AuditEventRepository auditoria;
+  private final EmailNotificationService emails = mock(EmailNotificationService.class);
+  private NotaryTenantProfileRepository perfiles;
   private NotaryCrossTenantService service;
   private TenantNotaryPartnershipRepository vinculos;
 
@@ -138,7 +149,7 @@ class NotaryRemisionVersionTest {
         .thenReturn(Optional.of(versionDocumento));
     TenantRepository tenants = mock(TenantRepository.class);
     when(tenants.findById(any())).thenReturn(Optional.empty());
-    NotaryTenantProfileRepository perfiles = mock(NotaryTenantProfileRepository.class);
+    perfiles = mock(NotaryTenantProfileRepository.class);
     when(perfiles.findById(any())).thenReturn(Optional.empty());
     when(remisiones.saveAndFlush(any()))
         .thenAnswer(
@@ -203,7 +214,7 @@ class NotaryRemisionVersionTest {
             versionesDocumento,
             storage,
             auditoria,
-            mock(EmailNotificationService.class),
+            emails,
             usuarios,
             mock(BrevoProperties.class),
             escrituras,
@@ -462,6 +473,59 @@ class NotaryRemisionVersionTest {
     assertEquals(1, remision.versionActual());
     assertThat(version.getContratoDraftId()).isNull();
     assertThat(version.getContratoStorageRef()).isNull();
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void documentoFaltanteNoBloqueaElEnvioYLlevaLosAdjuntosRestantes() {
+    Logger log = (Logger) LoggerFactory.getLogger(ExpedienteDocumentoStorage.class);
+    ListAppender<ILoggingEvent> eventos = new ListAppender<>();
+    eventos.start();
+    log.addAppender(eventos);
+    try {
+      estudio("APPROVED");
+      documentosDelCaso("escritura.pdf"); // clave "sin-archivo": no existe en disco
+      MinutaDraft minuta = draft("MINUTA_COMPRAVENTA", PAYLOAD, MINUTA);
+      when(drafts.findByWritingFileIdAndTenantIdOrderByCreatedAtAsc(FICHA, FIRMA))
+          .thenReturn(List.of(minuta));
+      NotaryTenantProfile perfil = mock(NotaryTenantProfile.class);
+      when(perfil.getContactEmail()).thenReturn("notaria@ejemplo.ec");
+      when(perfiles.findById(NOTARIA)).thenReturn(Optional.of(perfil));
+      ArgumentCaptor<List> adjuntos = ArgumentCaptor.forClass(List.class);
+
+      enviar();
+
+      verify(emails)
+          .sendNotariaRemisionFromBufete(
+              eq(FIRMA), eq("notaria@ejemplo.ec"), any(), any(), any(), any(), any(), any(), any(),
+              adjuntos.capture());
+      List<EmailAttachment> enviados = adjuntos.getValue();
+      assertEquals(1, enviados.size());
+      assertEquals("minuta_compraventa.docx", enviados.get(0).fileName());
+      assertTrue(
+          eventos.list.stream()
+              .anyMatch(e -> e.getLevel() == Level.WARN && e.getFormattedMessage().contains("sin-archivo")));
+    } finally {
+      log.detachAppender(eventos);
+    }
+  }
+
+  @Test
+  void descargaDeArchivoFaltanteResponde404() throws Exception {
+    DocumentVersion v1 = documentoEnviado(new byte[] {31, 32});
+    UUID id = enviar().id();
+    NotaryRemisionDocument fila =
+        NotaryRemisionDocument.of(
+            id, versionGuardada().getId(), FIRMA, v1.getId(), "cedula.pdf", 0, null, "Incluido", null, null);
+    leible(id, fila);
+    Files.delete(almacenamiento.resolve(v1.getStorageKey()));
+
+    sesion(NOTARIA);
+    ApiException error =
+        assertThrows(ApiException.class, () -> service.readRemisionDocument(id, fila.getId()));
+    assertEstado(HttpStatus.NOT_FOUND, error);
+    assertEquals("NOT_FOUND", error.getCode());
+    assertEquals("Archivo no disponible en el almacenamiento.", error.getMessage());
   }
 
   @Test
