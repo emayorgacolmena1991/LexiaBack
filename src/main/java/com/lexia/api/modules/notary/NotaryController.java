@@ -132,6 +132,11 @@ public class NotaryController {
     return notary.approvePartnership(id);
   }
 
+  @PostMapping("/partnerships/{id}/rechazar")
+  public NotaryDtos.PartnershipDto rechazarPartnership(@PathVariable UUID id) {
+    return notary.rechazarPartnership(id);
+  }
+
   @PutMapping("/asignaciones/{notaryTenantId}")
   public void setAssignment(@PathVariable UUID notaryTenantId, @RequestBody NotaryDtos.SetAssignmentBody body) {
     notary.setAssignment(notaryTenantId, body.active());
