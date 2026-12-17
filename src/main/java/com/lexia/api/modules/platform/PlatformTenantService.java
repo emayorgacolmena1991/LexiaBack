@@ -594,6 +594,9 @@ public class PlatformTenantService {
               pending.revoke();
               invitations.save(pending);
             });
+    // Hibernate ejecuta los INSERT antes que los UPDATE: sin este flush la nueva invitación
+    // chocaría con ux_user_invitation_pending mientras la anterior sigue abierta en BD.
+    invitations.flush();
 
     Duration inviteTtl = Duration.ofHours(tenantParameters.getInviteTtlHours(tenant.getId()));
     String rawToken = TokenHasher.randomToken();
