@@ -238,8 +238,8 @@ public class PlatformTenantService {
     Tenant tenant = requireClientTenant(tenantId);
     assertTenantMutable(tenant);
     enforceUserLimit(tenant);
-    UUID legalEntityId = resolvePrimaryLegalEntityId(tenantId);
     tenantBinder.bind(tenantId);
+    UUID legalEntityId = resolvePrimaryLegalEntityId(tenantId);
     return issuePrimaryAdmin(tenant, legalEntityId, emailRaw, displayNameRaw, AdminInviteKind.ADDITIONAL);
   }
 
