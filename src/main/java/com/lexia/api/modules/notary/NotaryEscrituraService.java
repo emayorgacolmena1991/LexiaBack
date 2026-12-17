@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
@@ -82,6 +83,7 @@ public class NotaryEscrituraService {
   private final NotaryRemisionRepository remisiones;
   private final NotaryRemisionVersionRepository versiones;
   private final NotaryEscrituraRepository escrituras;
+  private final NotaryEscrituraCompartidaRepository compartidas;
   private final NotaryTenantProfileRepository perfiles;
   private final NotaryLogoService logos;
   private final DocxMinutaRenderer renderer;
@@ -97,6 +99,7 @@ public class NotaryEscrituraService {
       NotaryRemisionRepository remisiones,
       NotaryRemisionVersionRepository versiones,
       NotaryEscrituraRepository escrituras,
+      NotaryEscrituraCompartidaRepository compartidas,
       NotaryTenantProfileRepository perfiles,
       NotaryLogoService logos,
       DocxMinutaRenderer renderer,
@@ -110,6 +113,7 @@ public class NotaryEscrituraService {
     this.remisiones = remisiones;
     this.versiones = versiones;
     this.escrituras = escrituras;
+    this.compartidas = compartidas;
     this.perfiles = perfiles;
     this.logos = logos;
     this.renderer = renderer;
@@ -179,7 +183,7 @@ public class NotaryEscrituraService {
             "OK",
             null,
             null));
-    return toDto(escritura, sinConvertir);
+    return toDto(escritura, false, sinConvertir);
   }
 
   /**
@@ -197,9 +201,110 @@ public class NotaryEscrituraService {
   @Transactional(readOnly = true)
   public List<NotaryDtos.EscrituraDto> historial(UUID remisionId) {
     NotaryRemision remision = remisionLegible(remisionId);
+    Set<UUID> compartidasIds = idsCompartidas(remision.getId());
     return escrituras.findByRemisionIdOrderByGeneratedAtDesc(remision.getId()).stream()
-        .map(this::toDto)
+        .map(e -> toDto(e, compartidasIds.contains(e.getId()), List.of()))
         .toList();
+  }
+
+  /** La notaría destino comparte una escritura con el bufete. Inmutable: no hay descompartir. */
+  @Transactional
+  public NotaryDtos.EscrituraDto compartir(UUID remisionId, UUID escrituraId) {
+    NotaryRemision remision = RemisionesVisibles.deLaNotaria(remisiones, remisionId);
+    authorization.requirePermission("notaria:remision:actuar");
+    NotaryEscritura escritura = escrituraDeRemision(remision, escrituraId);
+    AuthPrincipal principal = AuthContext.require();
+    if (compartidas.findByEscrituraId(escrituraId).isPresent()) {
+      return toDto(escritura, true, List.of());
+    }
+    compartidas.save(NotaryEscrituraCompartida.of(escrituraId, remision.getId(), principal.userId()));
+    auditEvents.save(
+        AuditEvent.of(
+            remision.getNotaryTenantId(),
+            principal.userId(),
+            "NOTARY_ESCRITURA_SHARED",
+            "notary_escritura",
+            escrituraId,
+            "OK",
+            null,
+            null));
+    return toDto(escritura, true, List.of());
+  }
+
+  /** Escrituras que la notaría compartió con el bufete de la remisión (lista de lectura del bufete). */
+  @Transactional(readOnly = true)
+  public List<NotaryDtos.EscrituraCompartidaDto> compartidasConBufete(UUID remisionId) {
+    NotaryRemision remision = remisionDelBufete(remisionId);
+    Map<UUID, NotaryEscrituraCompartida> porEscritura =
+        compartidas.findByRemisionIdOrderByCompartidaEnDesc(remision.getId()).stream()
+            .collect(Collectors.toMap(NotaryEscrituraCompartida::getEscrituraId, c -> c));
+    return escrituras.findByRemisionIdOrderByGeneratedAtDesc(remision.getId()).stream()
+        .filter(e -> porEscritura.containsKey(e.getId()))
+        .map(
+            e ->
+                new NotaryDtos.EscrituraCompartidaDto(
+                    e.getId(),
+                    e.getVersionNo(),
+                    e.getFileName(),
+                    porEscritura.get(e.getId()).getCompartidaEn(),
+                    leerLista(e.getCamposVacios()).size()))
+        .toList();
+  }
+
+  /** Solo escrituras compartidas: una no compartida responde igual que una inexistente. */
+  @Transactional
+  public NotaryDtos.RemisionDocumentContent archivoCompartido(UUID remisionId, UUID escrituraId) {
+    NotaryRemision remision = remisionDelBufete(remisionId);
+    NotaryEscritura escritura = escrituraCompartida(remision, escrituraId);
+    AuthPrincipal principal = AuthContext.require();
+    auditEvents.save(
+        AuditEvent.of(
+            principal.tenantId(),
+            principal.userId(),
+            "NOTARY_ESCRITURA_READ_BY_FIRM",
+            "notary_escritura",
+            escrituraId,
+            "OK",
+            null,
+            null));
+    return new NotaryDtos.RemisionDocumentContent(
+        escritura.getFileName(), MIME_DOCX, storage.read(escritura.getStorageRef()));
+  }
+
+  /** PDF de una escritura compartida (mismo .docx que descarga el bufete). */
+  @Transactional
+  public DocxPdfConverter.Resultado previewCompartidoPdf(UUID remisionId, UUID escrituraId) {
+    return pdf.convertir(archivoCompartido(remisionId, escrituraId).bytes());
+  }
+
+  private Set<UUID> idsCompartidas(UUID remisionId) {
+    return compartidas.findByRemisionIdOrderByCompartidaEnDesc(remisionId).stream()
+        .map(NotaryEscrituraCompartida::getEscrituraId)
+        .collect(Collectors.toSet());
+  }
+
+  private NotaryEscritura escrituraDeRemision(NotaryRemision remision, UUID escrituraId) {
+    return escrituras
+        .findByIdAndRemisionId(escrituraId, remision.getId())
+        .orElseThrow(() -> NotaryBusinessException.notFound("Escritura no encontrada."));
+  }
+
+  private NotaryEscritura escrituraCompartida(NotaryRemision remision, UUID escrituraId) {
+    compartidas
+        .findByEscrituraId(escrituraId)
+        .filter(c -> c.getRemisionId().equals(remision.getId()))
+        .orElseThrow(() -> NotaryBusinessException.notFound("Escritura no encontrada."));
+    return escrituraDeRemision(remision, escrituraId);
+  }
+
+  /** Solo el bufete dueño de la remisión; la notaría destino no pasa por aquí. */
+  private NotaryRemision remisionDelBufete(UUID remisionId) {
+    UUID tenantId = RemisionesVisibles.tenantDeSesion();
+    NotaryRemision remision =
+        RemisionesVisibles.visible(
+            remisiones, remisionId, r -> tenantId.equals(r.getFirmTenantId()));
+    RemisionesVisibles.exigirLecturaDelBufete(authorization);
+    return remision;
   }
 
   @Transactional(readOnly = true)
@@ -407,12 +512,9 @@ public class NotaryEscrituraService {
     return remision;
   }
 
-  private NotaryDtos.EscrituraDto toDto(NotaryEscritura escritura) {
-    return toDto(escritura, List.of());
-  }
-
   /** {@code sinConvertir} solo existe al generar: no se persiste. */
-  private NotaryDtos.EscrituraDto toDto(NotaryEscritura escritura, List<String> sinConvertir) {
+  private NotaryDtos.EscrituraDto toDto(
+      NotaryEscritura escritura, boolean compartida, List<String> sinConvertir) {
     return new NotaryDtos.EscrituraDto(
         escritura.getId(),
         escritura.getVersionNo(),
@@ -423,6 +525,7 @@ public class NotaryEscrituraService {
             : usuarios.findById(escritura.getGeneratedBy()).map(AppUser::getDisplayName).orElse(null),
         leerLista(escritura.getCamposVacios()),
         leerMapa(escritura.getDatosFormulario()),
+        compartida,
         sinConvertir);
   }
 

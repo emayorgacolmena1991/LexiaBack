@@ -138,6 +138,12 @@ public final class NotaryDtos {
       String generatedBy,
       List<String> camposVacios,
       java.util.Map<String, String> valores,
+      /** La notaría la compartió con el bufete (inmutable). */
+      boolean compartida,
       /** Etiquetas de los datos que no se pudieron pasar a letras; solo en la respuesta de generar. */
       List<String> camposSinConvertir) {}
+
+  /** Escritura que la notaría compartió con el bufete: lo que el bufete necesita para elegirla. */
+  public record EscrituraCompartidaDto(
+      UUID id, int versionNo, String fileName, Instant compartidaEn, int camposVacios) {}
 }
