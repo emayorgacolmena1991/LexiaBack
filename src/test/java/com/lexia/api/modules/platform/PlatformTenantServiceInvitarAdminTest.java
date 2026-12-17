@@ -1,7 +1,10 @@
 package com.lexia.api.modules.platform;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalAnswers.returnsFirstArg;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -13,6 +16,7 @@ import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.auth.SessionInvalidationService;
 import com.lexia.api.modules.auth.UserCredentialRepository;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaPlantillaCatalogSeeder;
+import com.lexia.api.modules.identity.AppUser;
 import com.lexia.api.modules.identity.AppUserRepository;
 import com.lexia.api.modules.identity.AuditEventRepository;
 import com.lexia.api.modules.identity.AuthorizationService;
@@ -22,6 +26,7 @@ import com.lexia.api.modules.identity.MembershipRepository;
 import com.lexia.api.modules.identity.MembershipRoleRepository;
 import com.lexia.api.modules.identity.PermissionRepository;
 import com.lexia.api.modules.identity.RolePermissionRepository;
+import com.lexia.api.modules.identity.Role;
 import com.lexia.api.modules.identity.RoleRepository;
 import com.lexia.api.modules.identity.UserInvitationRepository;
 import com.lexia.api.modules.notary.NotaryTenantProfileRepository;
@@ -52,20 +57,14 @@ class PlatformTenantServiceInvitarAdminTest {
     AuthContext.clear();
   }
 
-  /**
-   * Con mocks, el alta completa no llega a OK (crear el usuario necesita más repositorios); el orden
-   * de restauración se verifica igual, porque el finally corre también ante cualquier excepción.
-   */
   @Test
   void inviteAdminDejaLigadoElTenantDelOperadorAlTerminar() {
     PlatformTenantService service = servicio(true);
 
-    try {
-      service.inviteAdmin(cliente, solicitud());
-    } catch (RuntimeException esperadaPorMocksIncompletos) {
-      // Solo interesa el último bind.
-    }
+    PlatformDtos.InviteAdminResponse respuesta = service.inviteAdmin(cliente, solicitud());
 
+    assertFalse(respuesta.adminActivated());
+    assertNotNull(respuesta.invitationId());
     assertEquals(operador, ligados.get(ligados.size() - 1));
   }
 
@@ -118,17 +117,31 @@ class PlatformTenantServiceInvitarAdminTest {
     LegalEntityRepository legalEntities = mock(LegalEntityRepository.class);
     when(legalEntities.findByTenantId(any())).thenReturn(tieneEntidad ? List.of(entidad) : List.of());
 
+    // Flujo de invitación para un usuario nuevo (sin credencial): todo lo demás responde con eco o vacío.
+    AppUser usuario = mock(AppUser.class);
+    when(usuario.getId()).thenReturn(UUID.randomUUID());
+    AppUserRepository users = mock(AppUserRepository.class);
+    when(users.findByEmail(any())).thenReturn(Optional.of(usuario));
+    Role rolAdmin = mock(Role.class);
+    when(rolAdmin.getId()).thenReturn(UUID.randomUUID());
+    RoleRepository roles = mock(RoleRepository.class);
+    when(roles.findByTenantIdAndCode(any(), any())).thenReturn(Optional.of(rolAdmin));
+    MembershipRepository memberships = mock(MembershipRepository.class);
+    when(memberships.save(any())).thenAnswer(returnsFirstArg());
+    UserInvitationRepository invitations = mock(UserInvitationRepository.class);
+    when(invitations.save(any())).thenAnswer(returnsFirstArg());
+
     return new PlatformTenantService(
         tenants,
         mock(TenantModuleRepository.class),
         legalEntities,
-        mock(RoleRepository.class),
+        roles,
         mock(PermissionRepository.class),
         mock(RolePermissionRepository.class),
-        mock(AppUserRepository.class),
-        mock(MembershipRepository.class),
+        users,
+        memberships,
         mock(MembershipRoleRepository.class),
-        mock(UserInvitationRepository.class),
+        invitations,
         mock(NotaryTenantProfileRepository.class),
         mock(AuthorizationService.class),
         binder,
