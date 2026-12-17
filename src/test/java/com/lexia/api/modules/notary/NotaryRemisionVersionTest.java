@@ -106,6 +106,7 @@ class NotaryRemisionVersionTest {
   private AuditEventRepository auditoria;
   private final EmailNotificationService emails = mock(EmailNotificationService.class);
   private NotaryTenantProfileRepository perfiles;
+  private NotaryFirmAssignmentRepository asignaciones;
   private NotaryCrossTenantService service;
   private TenantNotaryPartnershipRepository vinculos;
 
@@ -122,7 +123,7 @@ class NotaryRemisionVersionTest {
         .thenReturn(Optional.of(vinculo));
     NotaryFirmAssignment asignacion = mock(NotaryFirmAssignment.class);
     when(asignacion.isActive()).thenReturn(true);
-    NotaryFirmAssignmentRepository asignaciones = mock(NotaryFirmAssignmentRepository.class);
+    asignaciones = mock(NotaryFirmAssignmentRepository.class);
     when(asignaciones.findByTenantIdAndNotaryTenantId(FIRMA, NOTARIA))
         .thenReturn(Optional.of(asignacion));
 
@@ -630,6 +631,26 @@ class NotaryRemisionVersionTest {
     assertEstado(HttpStatus.CONFLICT, error);
     assertThat(error.getMessage()).contains("WITH_OBSERVATIONS");
     assertEquals(1, versionesGuardadas.size());
+  }
+
+  @Test
+  void reenviarSinAsignacionUsaSoloElVinculoActivo() {
+    UUID id = enviada().id();
+    when(asignaciones.findByTenantIdAndNotaryTenantId(FIRMA, NOTARIA)).thenReturn(Optional.empty());
+
+    editar(id);
+
+    assertEquals(2, versionesGuardadas.size());
+  }
+
+  @Test
+  void enviarSinAsignacionDaConflicto() {
+    when(asignaciones.findByTenantIdAndNotaryTenantId(FIRMA, NOTARIA)).thenReturn(Optional.empty());
+
+    ApiException error = assertThrows(ApiException.class, () -> enviar());
+
+    assertEstado(HttpStatus.CONFLICT, error);
+    assertThat(error.getMessage()).contains("preferencias");
   }
 
   @Test

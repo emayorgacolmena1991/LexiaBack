@@ -400,7 +400,7 @@ public class NotaryCrossTenantService {
               throw NotaryBusinessException.conflict(
                   "Ya existe otra remisión abierta para este expediente.");
             });
-    ensurePartnershipAndAssignment(firmId, remision.getNotaryTenantId());
+    exigirVinculoActivo(firmId, remision.getNotaryTenantId());
     remision.reenviar(body.observacionesBufete());
     crearVersion(remision, body.observacionesBufete());
     audit(firmId, "NOTARY_REMISION_VERSION_CREATED", remision.getId());
@@ -555,12 +555,17 @@ public class NotaryCrossTenantService {
     return remision;
   }
 
-  private void ensurePartnershipAndAssignment(UUID firmId, UUID notaryTenantId) {
+  /** Reenvío y edición: exigen solo el vínculo activo (no la preferencia de asignación). */
+  private void exigirVinculoActivo(UUID firmId, UUID notaryTenantId) {
     partnerships
         .findByFirmTenantIdAndNotaryTenantId(firmId, notaryTenantId)
         .filter(TenantNotaryPartnership::isActive)
         .orElseThrow(
             () -> NotaryBusinessException.conflict("No hay vínculo activo con la notaría."));
+  }
+
+  private void ensurePartnershipAndAssignment(UUID firmId, UUID notaryTenantId) {
+    exigirVinculoActivo(firmId, notaryTenantId);
     assignments
         .findByTenantIdAndNotaryTenantId(firmId, notaryTenantId)
         .filter(NotaryFirmAssignment::isActive)
