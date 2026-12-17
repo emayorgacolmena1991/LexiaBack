@@ -106,7 +106,11 @@ public class ExpedientePdfService {
     }
     List<byte[]> pdfs = new ArrayList<>(claves.size());
     for (String clave : claves) {
-      pdfs.add(storage.read(clave));
+      // Carrera con el chequeo de tamaño: un archivo que desaparece se omite (WARN en readSiExiste).
+      storage.readSiExiste(clave).ifPresent(pdfs::add);
+    }
+    if (pdfs.isEmpty()) {
+      throw ApiException.notFound("Ningún PDF del expediente está disponible en el almacenamiento.");
     }
     byte[] unido = unirPdf(pdfs);
     LOG.info(

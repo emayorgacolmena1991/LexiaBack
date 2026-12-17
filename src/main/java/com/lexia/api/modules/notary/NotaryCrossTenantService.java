@@ -149,7 +149,7 @@ public class NotaryCrossTenantService {
         assignments.findByTenantIdAndActiveTrueOrderByCreatedAtAsc(firmId).stream()
             .map(NotaryFirmAssignment::getNotaryTenantId)
             .collect(Collectors.toSet());
-    return profiles.findListedForFirm(firmId).stream()
+    return profiles.findByListedTrueOrderByCantonAscOfficialNameAsc().stream()
         .map(
             p -> {
               Tenant t = tenants.findById(p.getTenantId()).orElse(null);
@@ -957,7 +957,7 @@ public class NotaryCrossTenantService {
       if (key == null || key.isBlank()) {
         continue;
       }
-      byte[] bytes = documentStorage.read(key);
+      byte[] bytes = documentStorage.readSiExiste(key).orElse(null);
       if (bytes == null || bytes.length == 0) {
         continue;
       }
@@ -976,7 +976,7 @@ public class NotaryCrossTenantService {
     if (storageRef == null || fileName == null) {
       return total;
     }
-    byte[] bytes = documentStorage.read(storageRef);
+    byte[] bytes = documentStorage.readSiExiste(storageRef).orElse(null);
     if (bytes == null || bytes.length == 0 || total + bytes.length > MAX_EMAIL_ATTACH_BYTES) {
       return total;
     }

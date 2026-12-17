@@ -3,8 +3,14 @@ package com.lexia.api.modules.expedientes.documentos;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.lexia.api.common.api.ApiException;
 import com.lexia.api.common.storage.ArchivoStorageLocal;
 import java.nio.file.Files;
@@ -13,6 +19,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 
 class ExpedienteDocumentoStorageTest {
 
@@ -95,5 +103,42 @@ class ExpedienteDocumentoStorageTest {
     ApiException ex =
         assertThrows(ApiException.class, () -> storage.read(TENANT + "/expedientes/" + CASE + "/fantasma.pdf"));
     assertEquals("Archivo no disponible en el almacenamiento.", ex.getMessage());
+  }
+
+  @Test
+  void readSiExisteDevuelveLosBytesSiElArchivoEsta() {
+    String clave = storage.guardarVersion(TENANT, CASE, DOC, 1, "a.pdf", "application/pdf", new byte[] {5, 6}).clave();
+
+    assertArrayEquals(new byte[] {5, 6}, storage.readSiExiste(clave).orElseThrow());
+  }
+
+  @Test
+  void readSiExisteDevuelveVacioSinArchivoYRegistraWarnSinContenido() {
+    Logger log = (Logger) LoggerFactory.getLogger(ExpedienteDocumentoStorage.class);
+    ListAppender<ILoggingEvent> eventos = new ListAppender<>();
+    eventos.start();
+    log.addAppender(eventos);
+    try {
+      String clave = TENANT + "/expedientes/" + CASE + "/fantasma.pdf";
+
+      assertTrue(storage.readSiExiste(clave).isEmpty());
+      assertTrue(
+          eventos.list.stream()
+              .anyMatch(e -> e.getLevel() == Level.WARN && e.getFormattedMessage().contains(clave)));
+    } finally {
+      log.detachAppender(eventos);
+    }
+  }
+
+  @Test
+  void readSiExisteVacioParaClaveNulaOVacia() {
+    assertTrue(storage.readSiExiste(null).isEmpty());
+    assertTrue(storage.readSiExiste("  ").isEmpty());
+  }
+
+  @Test
+  void readSiExisteNoTragaErroresQueNoSonAusencia() {
+    ApiException ex = assertThrows(ApiException.class, () -> storage.readSiExiste("../fuera.pdf"));
+    assertNotEquals(HttpStatus.NOT_FOUND, ex.getStatus());
   }
 }
