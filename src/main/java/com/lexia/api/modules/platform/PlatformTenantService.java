@@ -209,7 +209,7 @@ public class PlatformTenantService {
       UUID tenantId, PlatformDtos.InviteAdminRequest request) {
     requirePlatformOperator();
     authorization.requirePermission(PERM_WRITE);
-    PrimaryAdminOutcome outcome = issueAdditionalAdmin(tenantId, request.email(), request.displayName());
+    PrimaryAdminOutcome outcome = emitirAdminComoOperador(tenantId, request);
     return toInviteAdminResponse(outcome);
   }
 
@@ -218,7 +218,7 @@ public class PlatformTenantService {
       UUID tenantId, PlatformDtos.InviteAdminRequest request) {
     requirePlatformOperator();
     authorization.requirePermission(PERM_WRITE);
-    PrimaryAdminOutcome outcome = issueAdditionalAdmin(tenantId, request.email(), request.displayName());
+    PrimaryAdminOutcome outcome = emitirAdminComoOperador(tenantId, request);
     PlatformDtos.InviteAdminResponse base = toInviteAdminResponse(outcome);
     String token = outcome.rawInviteToken();
     String acceptUrl =
@@ -231,6 +231,17 @@ public class PlatformTenantService {
         base.invitationExpiresAt(),
         token,
         acceptUrl);
+  }
+
+  /** Liga el tenant de la ruta para emitir la invitación y restaura el del operador también si falla. */
+  private PrimaryAdminOutcome emitirAdminComoOperador(
+      UUID tenantId, PlatformDtos.InviteAdminRequest request) {
+    UUID operatorTenant = AuthContext.get() != null ? AuthContext.get().tenantId() : null;
+    try {
+      return issueAdditionalAdmin(tenantId, request.email(), request.displayName());
+    } finally {
+      restoreOperatorTenant(operatorTenant);
+    }
   }
 
   private PrimaryAdminOutcome issueAdditionalAdmin(
