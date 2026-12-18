@@ -46,6 +46,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -61,6 +64,7 @@ public class NotaryCrossTenantService {
   private static final String KIND_CONTRATO = "CONTRATO_MUTUO";
   private static final String PREFIJO_MINUTA = "MINUTA_";
   private static final int PRIMERA_VERSION = 1;
+  private static final int MAX_PAGE_SIZE = 100;
 
   private final AuthorizationService authorization;
   private final TenantRepository tenants;
@@ -458,6 +462,64 @@ public class NotaryCrossTenantService {
     return new NotaryDtos.RemisionDocumentContent(snapshot.getDisplayName(), mime, bytes);
   }
 
+
+  /** Envíos del bufete de la sesión, paginados y filtrados por tenant; el tamaño máximo es 100. */
+  @Transactional(readOnly = true)
+  public NotaryDtos.EnviosBufetePage enviosDelBufete(String estado, int page, int size) {
+    RemisionesVisibles.exigirLecturaDelBufete(authorization);
+    UUID firmId = RemisionesVisibles.tenantDeSesion();
+    PageRequest pageable =
+        PageRequest.of(
+            Math.max(page, 0),
+            Math.min(Math.max(size, 1), MAX_PAGE_SIZE),
+            Sort.by(Sort.Direction.DESC, "emitidoEn"));
+    Page<NotaryRemision> pagina =
+        estado == null || estado.isBlank()
+            ? remisiones.findByFirmTenantId(firmId, pageable)
+            : remisiones.findByFirmTenantIdAndEstado(firmId, estadoValido(estado), pageable);
+    List<UUID> ids = pagina.getContent().stream().map(NotaryRemision::getId).toList();
+    Map<UUID, Integer> versiones =
+        ids.isEmpty()
+            ? Map.of()
+            : remisionVersions.versionesVigentes(ids).stream()
+                .collect(
+                    Collectors.toMap(
+                        NotaryRemisionVersionRepository.VersionVigente::getRemisionId,
+                        NotaryRemisionVersionRepository.VersionVigente::getVersionNo));
+    List<UUID> notarias =
+        pagina.getContent().stream().map(NotaryRemision::getNotaryTenantId).distinct().toList();
+    Map<UUID, String> nombres =
+        notarias.isEmpty()
+            ? Map.of()
+            : profiles.findAllById(notarias).stream()
+                .collect(
+                    Collectors.toMap(
+                        NotaryTenantProfile::getTenantId, NotaryTenantProfile::getOfficialName));
+    return new NotaryDtos.EnviosBufetePage(
+        pagina
+            .map(
+                r ->
+                    new NotaryDtos.EnvioBufeteDto(
+                        r.getId(),
+                        r.getExpedienteCodigo(),
+                        r.getFirmLegalCaseId(),
+                        nombres.getOrDefault(r.getNotaryTenantId(), ""),
+                        r.getEstado(),
+                        versiones.getOrDefault(r.getId(), 0),
+                        r.getEmitidoEn()))
+            .getContent(),
+        pagina.getNumber(),
+        pagina.getSize(),
+        pagina.getTotalElements());
+  }
+
+  private static String estadoValido(String estado) {
+    try {
+      return NotaryRemisionEstado.valueOf(estado.trim().toUpperCase(Locale.ROOT)).name();
+    } catch (IllegalArgumentException error) {
+      throw NotaryBusinessException.badRequest("Estado de remisión no válido.");
+    }
+  }
   @Transactional(readOnly = true)
   public List<NotaryDtos.RemisionDto> bandejaNotaria() {
     authorization.requirePermission("notaria:remision:leer");

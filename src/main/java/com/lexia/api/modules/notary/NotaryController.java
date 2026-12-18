@@ -208,6 +208,14 @@ public class NotaryController {
     notary.clearAssignments();
   }
 
+  @GetMapping("/remisiones/enviadas")
+  public NotaryDtos.EnviosBufetePage enviadas(
+      @RequestParam(required = false) String estado,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return notary.enviosDelBufete(estado, page, size);
+  }
+
   @GetMapping("/remisiones")
   public List<NotaryDtos.RemisionDto> bandeja() {
     return notary.bandejaNotaria();
