@@ -858,6 +858,17 @@ public class CoactivaPlantillaDataMapper {
       total = subtotalOcr.add(ivaOcr);
       r.monto("monto_honorarios", total);
     }
+    BigDecimal abono = monto(r.valor("monto_abono"));
+    if (total == null && abono != null && subtotalOcr == null && ivaOcr == null) {
+      CoactivaHonorarios regla = CoactivaHonorarios.desdeAbono(abono);
+      r.monto("monto_honorarios", regla.total());
+      r.derivado("monto_honorarios", "valor_honorarios_subtotal", formatoMonto(regla.subtotal()));
+      r.derivado("monto_honorarios", "valor_iva_honorarios", formatoMonto(regla.iva()));
+      r.derivado("monto_honorarios", "valor", formatoMonto(regla.subtotal()));
+      r.derivado("monto_honorarios", "iva", formatoMonto(regla.iva()));
+      r.derivado("monto_honorarios", "total", formatoMonto(regla.total()));
+      return;
+    }
     if (total == null) {
       return;
     }
