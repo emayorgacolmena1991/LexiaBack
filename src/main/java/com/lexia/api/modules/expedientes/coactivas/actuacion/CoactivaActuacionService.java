@@ -7,7 +7,6 @@ import com.lexia.api.modules.expedientes.coactivas.CoactivaEtapa;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaPermisos;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaTexto;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.ActuacionResponse;
-import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.HonorariosResponse;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.MedidaItem;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.MedidaRequest;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.PlantillaItem;
@@ -337,20 +336,6 @@ public class CoactivaActuacionService {
     expediente.touch(principal.userId());
     return new MedidaItem(
         medida.getId(), medida.getTipo(), medida.getDescripcion(), medida.getFecha(), medida.getEstado(), medida.getCreatedAt());
-  }
-
-  @Transactional(readOnly = true)
-  public HonorariosResponse honorarios(UUID expedienteId) {
-    authorization.requirePermission(CoactivaPermisos.LEER);
-    AuthPrincipal principal = AuthContext.require();
-    CoactivaExpediente expediente = expedientes.require(principal.tenantId(), expedienteId);
-    return new HonorariosResponse(
-        false,
-        "No hay regla de honorarios configurada. El backend no calcula un monto.",
-        expediente.getMontoOriginal(),
-        null,
-        null,
-        null);
   }
 
   @Transactional

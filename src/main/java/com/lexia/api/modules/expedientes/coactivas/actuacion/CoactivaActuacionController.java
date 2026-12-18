@@ -43,11 +43,15 @@ public class CoactivaActuacionController {
 
   private final CoactivaActuacionService service;
   private final CoactivaGenerationService generacion;
+  private final com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoService abonos;
 
   public CoactivaActuacionController(
-      CoactivaActuacionService service, CoactivaGenerationService generacion) {
+      CoactivaActuacionService service,
+      CoactivaGenerationService generacion,
+      com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoService abonos) {
     this.service = service;
     this.generacion = generacion;
+    this.abonos = abonos;
   }
 
   @GetMapping("/expedientes/{id}/plantillas")
@@ -141,7 +145,7 @@ public class CoactivaActuacionController {
 
   @GetMapping("/expedientes/{id}/honorarios")
   public HonorariosResponse honorarios(@PathVariable UUID id) {
-    return service.honorarios(id);
+    return abonos.resumenHonorarios(id);
   }
 
   @PostMapping("/expedientes/{id}/solicitudes-carga")

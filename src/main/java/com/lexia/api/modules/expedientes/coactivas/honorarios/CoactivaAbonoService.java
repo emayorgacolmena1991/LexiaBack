@@ -4,7 +4,9 @@ import com.lexia.api.common.api.ApiException;
 import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaPermisos;
+import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.HonorariosResponse;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaHonorarios;
+import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteService;
 import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoDtos.AbonoItem;
 import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoDtos.AbonoRequest;
@@ -32,6 +34,7 @@ public class CoactivaAbonoService {
   private final CoactivaExpedienteService expedientes;
   private final AuthorizationService authorization;
 
+
   public CoactivaAbonoService(
       CoactivaAbonoRepository abonos,
       CoactivaHonorariosService honorarios,
@@ -56,6 +59,29 @@ public class CoactivaAbonoService {
     return new AbonosResponse(
         retenido.setScale(2, RoundingMode.HALF_UP),
         lista.stream().map(CoactivaAbonoService::toItem).toList());
+  }
+
+  /** Resumen de honorarios del expediente para la pestaña Honorarios. */
+  @Transactional(readOnly = true)
+  public HonorariosResponse resumenHonorarios(UUID expedienteId) {
+    authorization.requirePermission(CoactivaPermisos.LEER);
+    AuthPrincipal principal = AuthContext.require();
+    UUID tenantId = principal.tenantId();
+    CoactivaExpediente expediente = expedientes.require(tenantId, expedienteId);
+    List<CoactivaAbono> lista =
+        abonos.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaAscCreadoAtAsc(tenantId, expedienteId);
+    BigDecimal retenido =
+        lista.stream().map(CoactivaAbono::getMonto).reduce(BigDecimal.ZERO, BigDecimal::add);
+    BigDecimal hon =
+        lista.stream().map(CoactivaAbono::getHonorariosTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+    Tasas tasas = honorarios.tasasHoy(tenantId);
+    return new HonorariosResponse(
+        true,
+        lista.isEmpty() ? "Sin abonos registrados." : null,
+        expediente.getMontoOriginal(),
+        retenido.setScale(2, RoundingMode.HALF_UP),
+        tasas.tasaHonorarios(),
+        hon.setScale(2, RoundingMode.HALF_UP));
   }
 
   @Transactional

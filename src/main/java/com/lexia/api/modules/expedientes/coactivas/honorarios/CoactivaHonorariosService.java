@@ -52,6 +52,12 @@ public class CoactivaHonorariosService {
     return new Tasas(p.getTasaHonorarios(), p.getTasaIva());
   }
 
+  /** Tasas vigentes hoy, en la zona horaria configurada. */
+  @Transactional(readOnly = true)
+  public Tasas tasasHoy(UUID tenantId) {
+    return tasasEn(tenantId, LocalDate.now(zona));
+  }
+
   @Transactional(readOnly = true)
   public HonorariosItem vigente() {
     authorization.requirePermission(CoactivaPermisos.CONFIGURAR);
