@@ -111,6 +111,7 @@ class NotaryCrossTenantAislamientoTest {
             remisiones,
             versiones,
             escrituras,
+            mock(NotaryEscrituraCompartidaRepository.class),
             perfiles,
             mock(NotaryLogoService.class),
             mock(DocxMinutaRenderer.class),
