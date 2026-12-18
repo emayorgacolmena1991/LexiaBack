@@ -196,13 +196,23 @@ public class NotaryCrossTenantService {
                     TenantNotaryPartnership.request(
                         firmId, notaryTenantId, profile.getContactEmail())));
     if (NotaryPartnershipStatus.REJECTED.name().equals(partnership.getStatus())) {
-      partnership.reopen();
+      partnership.reopen(firmId);
       partnerships.save(partnership);
     }
-    if (NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
+    if (esInvitacionDeLaNotaria(partnership, firmId)) {
+      partnership.approve();
+      partnerships.save(partnership);
+      audit(firmId, "NOTARY_PARTNERSHIP_APPROVED", partnership.getId());
+    } else if (NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
       audit(firmId, "NOTARY_PARTNERSHIP_REQUESTED", partnership.getId());
     }
     return toPartnershipDto(partnership, profile.getOfficialName());
+  }
+
+  /** Invitación pendiente de la notaría que el bufete acepta al solicitar: ambos lo quieren. */
+  private static boolean esInvitacionDeLaNotaria(TenantNotaryPartnership p, UUID firmId) {
+    return NotaryPartnershipStatus.PENDING.name().equals(p.getStatus())
+        && !firmId.equals(p.getInitiatedByTenantId());
   }
 
   @Transactional
@@ -210,8 +220,8 @@ public class NotaryCrossTenantService {
     authorization.requirePermission("notaria:partnership:gestionar");
     UUID notaryId = AuthContext.require().tenantId();
     TenantNotaryPartnership partnership = vinculoDeLaNotaria(partnershipId, notaryId);
-    if (!NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
-      throw NotaryBusinessException.conflict("Solo se puede aprobar un vínculo pendiente.");
+    if (!esSolicitudDelBufete(partnership)) {
+      throw NotaryBusinessException.conflict("Solo se puede aprobar una solicitud pendiente del bufete.");
     }
     partnership.approve();
     partnerships.save(partnership);
@@ -226,8 +236,8 @@ public class NotaryCrossTenantService {
     authorization.requirePermission("notaria:partnership:gestionar");
     UUID notaryId = AuthContext.require().tenantId();
     TenantNotaryPartnership partnership = vinculoDeLaNotaria(partnershipId, notaryId);
-    if (!NotaryPartnershipStatus.PENDING.name().equals(partnership.getStatus())) {
-      throw NotaryBusinessException.conflict("Solo se puede rechazar un vínculo pendiente.");
+    if (!esSolicitudDelBufete(partnership)) {
+      throw NotaryBusinessException.conflict("Solo se puede rechazar una solicitud pendiente del bufete.");
     }
     partnership.reject();
     partnerships.save(partnership);
@@ -235,6 +245,11 @@ public class NotaryCrossTenantService {
     String name =
         profiles.findById(notaryId).map(NotaryTenantProfile::getOfficialName).orElse("");
     return toPartnershipDto(partnership, name);
+  }
+
+  private static boolean esSolicitudDelBufete(TenantNotaryPartnership p) {
+    return NotaryPartnershipStatus.PENDING.name().equals(p.getStatus())
+        && p.getInitiatedByTenantId().equals(p.getFirmTenantId());
   }
 
   /** Un vínculo de otra notaría no existe para quien no es su destino: 404, igual que uno inexistente. */
@@ -285,8 +300,138 @@ public class NotaryCrossTenantService {
     String notaryName =
         profiles.findById(notaryId).map(NotaryTenantProfile::getOfficialName).orElse("");
     return partnerships.findByNotaryTenantIdAndStatus(notaryId, NotaryPartnershipStatus.PENDING.name()).stream()
+        .filter(NotaryCrossTenantService::esSolicitudDelBufete)
         .map(p -> toPartnershipDto(p, notaryName))
         .toList();
+  }
+
+  /** Re-invitación o invitación nueva a un bufete. Sin RUC de bufete en BD: solo por código. */
+  @Transactional
+  public NotaryDtos.PartnershipDto invitarBufete(NotaryDtos.InvitarBufeteBody body) {
+    authorization.requirePermission("notaria:partnership:gestionar");
+    UUID notaryId = AuthContext.require().tenantId();
+    UUID firmId = resolveFirmTenant(body);
+    NotaryTenantProfile profile = profiles.findById(notaryId).orElseThrow();
+    Optional<TenantNotaryPartnership> existing =
+        partnerships.findByFirmTenantIdAndNotaryTenantId(firmId, notaryId);
+    TenantNotaryPartnership vinculo;
+    if (existing.isEmpty()) {
+      vinculo =
+          partnerships.save(
+              TenantNotaryPartnership.iniciar(
+                  firmId, notaryId, profile.getContactEmail(), notaryId));
+      audit(notaryId, "NOTARY_PARTNERSHIP_INVITED", vinculo.getId());
+    } else {
+      vinculo = existing.get();
+      switch (vinculo.statusEnum()) {
+        case REJECTED -> {
+          vinculo.reopen(notaryId);
+          partnerships.save(vinculo);
+          audit(notaryId, "NOTARY_PARTNERSHIP_INVITED", vinculo.getId());
+        }
+        case PENDING -> {
+          if (!notaryId.equals(vinculo.getInitiatedByTenantId())) {
+            vinculo.approve();
+            partnerships.save(vinculo);
+            audit(notaryId, "NOTARY_PARTNERSHIP_APPROVED", vinculo.getId());
+          } else {
+            throw NotaryBusinessException.conflict("Ya enviaste una invitación pendiente a este bufete.");
+          }
+        }
+        case ACTIVE -> throw NotaryBusinessException.conflict("Ya existe un vínculo activo con este bufete.");
+        case SUSPENDED -> throw NotaryBusinessException.conflict("El vínculo está suspendido.");
+      }
+    }
+    return toPartnershipDto(vinculo, profile.getOfficialName());
+  }
+
+  @Transactional(readOnly = true)
+  public List<NotaryDtos.PartnershipDto> invitacionesEnviadas() {
+    authorization.requirePermission("notaria:partnership:gestionar");
+    UUID notaryId = AuthContext.require().tenantId();
+    String notaryName =
+        profiles.findById(notaryId).map(NotaryTenantProfile::getOfficialName).orElse("");
+    return partnerships.findByNotaryTenantIdAndStatus(notaryId, NotaryPartnershipStatus.PENDING.name()).stream()
+        .filter(p -> notaryId.equals(p.getInitiatedByTenantId()))
+        .map(p -> toPartnershipDto(p, notaryName))
+        .toList();
+  }
+
+  @Transactional(readOnly = true)
+  public List<NotaryDtos.PartnershipDto> vinculados() {
+    authorization.requirePermission("notaria:partnership:gestionar");
+    UUID notaryId = AuthContext.require().tenantId();
+    String notaryName =
+        profiles.findById(notaryId).map(NotaryTenantProfile::getOfficialName).orElse("");
+    return partnerships.findByNotaryTenantIdAndStatus(notaryId, NotaryPartnershipStatus.ACTIVE.name()).stream()
+        .map(p -> toPartnershipDto(p, notaryName))
+        .toList();
+  }
+
+  @Transactional(readOnly = true)
+  public List<NotaryDtos.PartnershipDto> invitacionesRecibidas() {
+    authorization.requirePermission("escrituracion:notaria:asignar");
+    UUID firmId = AuthContext.require().tenantId();
+    return partnerships.findByFirmTenantIdAndStatus(firmId, NotaryPartnershipStatus.PENDING.name()).stream()
+        .filter(p -> !firmId.equals(p.getInitiatedByTenantId()))
+        .map(p -> toPartnershipDto(p, nombreNotaria(p.getNotaryTenantId())))
+        .toList();
+  }
+
+  @Transactional
+  public NotaryDtos.PartnershipDto aceptarInvitacion(UUID partnershipId) {
+    authorization.requirePermission("escrituracion:notaria:asignar");
+    UUID firmId = AuthContext.require().tenantId();
+    TenantNotaryPartnership vinculo = vinculoDelBufete(partnershipId, firmId);
+    exigirInvitacionRecibida(vinculo, firmId);
+    vinculo.approve();
+    partnerships.save(vinculo);
+    audit(firmId, "NOTARY_PARTNERSHIP_APPROVED", partnershipId);
+    return toPartnershipDto(vinculo, nombreNotaria(vinculo.getNotaryTenantId()));
+  }
+
+  @Transactional
+  public NotaryDtos.PartnershipDto rechazarInvitacion(UUID partnershipId) {
+    authorization.requirePermission("escrituracion:notaria:asignar");
+    UUID firmId = AuthContext.require().tenantId();
+    TenantNotaryPartnership vinculo = vinculoDelBufete(partnershipId, firmId);
+    exigirInvitacionRecibida(vinculo, firmId);
+    vinculo.reject();
+    partnerships.save(vinculo);
+    audit(firmId, "NOTARY_PARTNERSHIP_REJECTED", partnershipId);
+    return toPartnershipDto(vinculo, nombreNotaria(vinculo.getNotaryTenantId()));
+  }
+
+  private TenantNotaryPartnership vinculoDelBufete(UUID partnershipId, UUID firmId) {
+    return partnerships
+        .findById(partnershipId)
+        .filter(p -> p.getFirmTenantId().equals(firmId))
+        .orElseThrow(() -> NotaryBusinessException.notFound("Invitación no encontrada."));
+  }
+
+  private static void exigirInvitacionRecibida(TenantNotaryPartnership vinculo, UUID firmId) {
+    if (!NotaryPartnershipStatus.PENDING.name().equals(vinculo.getStatus())
+        || firmId.equals(vinculo.getInitiatedByTenantId())) {
+      throw NotaryBusinessException.conflict("Solo se puede responder una invitación pendiente de la notaría.");
+    }
+  }
+
+  private UUID resolveFirmTenant(NotaryDtos.InvitarBufeteBody body) {
+    if (body.firmRuc() != null && !body.firmRuc().isBlank()) {
+      throw NotaryBusinessException.badRequest("Los bufetes no tienen RUC registrado: indique firmTenantCode.");
+    }
+    if (body.firmTenantCode() == null || body.firmTenantCode().isBlank()) {
+      throw NotaryBusinessException.badRequest("Indique firmTenantCode.");
+    }
+    return tenants
+        .findByCode(body.firmTenantCode().trim())
+        .filter(t -> TenantKind.fromDb(t.getTenantKind()) == TenantKind.LEGAL_FIRM)
+        .map(Tenant::getId)
+        .orElseThrow(() -> NotaryBusinessException.notFound("Bufete no encontrado."));
+  }
+
+  private String nombreNotaria(UUID notaryTenantId) {
+    return profiles.findById(notaryTenantId).map(NotaryTenantProfile::getOfficialName).orElse("");
   }
 
   @Transactional(readOnly = true)

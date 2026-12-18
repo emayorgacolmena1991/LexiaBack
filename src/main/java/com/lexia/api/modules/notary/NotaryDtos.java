@@ -34,6 +34,8 @@ public final class NotaryDtos {
 
   public record RequestPartnershipBody(String notaryTenantCode, String notaryRuc) {}
 
+  public record InvitarBufeteBody(String firmRuc, String firmTenantCode) {}
+
   public record SetAssignmentBody(boolean active) {}
 
   public record CreateRemisionBody(
