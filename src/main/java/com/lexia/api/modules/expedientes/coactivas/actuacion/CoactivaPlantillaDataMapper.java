@@ -11,6 +11,8 @@ import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaOficinaRepo
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipante;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas;
 import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActa;
 import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActaRepository;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisis;
@@ -71,7 +73,6 @@ public class CoactivaPlantillaDataMapper {
   private static final Pattern FECHA_PARTES =
       Pattern.compile("(?iu)(\\d{1,2})\\s+de\\s+([\\p{L}]+)\\s+(?:de|del)\\s+(\\d{4})");
   private static final Pattern CLAVE_JSON = Pattern.compile("\"([^\"]+)\"");
-  private static final BigDecimal DIVISOR_IVA = new BigDecimal("1.15");
   private static final Pattern TRATAMIENTO =
       Pattern.compile(
           "(?iu)^(?:(?:el|la)(?:\\s*/\\s*la)?\\s+)?"
@@ -86,6 +87,7 @@ public class CoactivaPlantillaDataMapper {
   private final CoactivaDelegadoOficinaRepository asignaciones;
   private final CoactivaActaRepository actas;
   private final AppUserRepository usuarios;
+  private final CoactivaHonorariosService honorarios;
   private final Config config;
   private final ZoneId zona;
 
@@ -98,6 +100,7 @@ public class CoactivaPlantillaDataMapper {
       CoactivaDelegadoOficinaRepository asignaciones,
       CoactivaActaRepository actas,
       AppUserRepository usuarios,
+      CoactivaHonorariosService honorarios,
       @Value("${lexia.coactivas.plantillas.gerente-general:}") String gerenteGeneral,
       @Value("${lexia.coactivas.plantillas.correo-institucional:}") String correoInstitucional,
       @Value("${lexia.coactivas.plantillas.correo-estudio-juridico:}") String correoEstudioJuridico,
@@ -111,6 +114,7 @@ public class CoactivaPlantillaDataMapper {
     this.asignaciones = asignaciones;
     this.actas = actas;
     this.usuarios = usuarios;
+    this.honorarios = honorarios;
     this.config =
         new Config(gerenteGeneral, correoInstitucional, correoEstudioJuridico, parsearZonales(zonales));
     this.zona = ZoneId.of(zonaHoraria);
@@ -155,7 +159,8 @@ public class CoactivaPlantillaDataMapper {
             delegado,
             secretario,
             config,
-            fechaActa(tenantId, expediente.getActaEntregaId()));
+            fechaActa(tenantId, expediente.getActaEntregaId()),
+            honorarios.tasasEn(tenantId, LocalDate.now(zona)));
     PlantillaDatos datos = construir(fuentes, ZonedDateTime.now(zona));
     if (!datos.discrepancias().isEmpty()) {
       LOG.warn(
@@ -607,7 +612,7 @@ public class CoactivaPlantillaDataMapper {
     r.copiarSiAusente("detalle_abono_texto", "detalle_abono");
     partirFecha(r, "fecha_embargo", "dia_embargo", "mes_embargo", "anio_embargo");
     partirFecha(r, "fecha_factura", "dia_factura", "mes_factura", "anio_factura");
-    desglosarHonorarios(r, ocr);
+    desglosarHonorarios(r, ocr, tasasHonorarios(f));
     copiarLetrasSiAusente(r, "monto_embargo_1");
     copiarLetrasSiAusente(r, "monto_embargo_2");
     copiarLetrasSiAusente(r, "monto_embargo_3");
@@ -848,9 +853,11 @@ public class CoactivaPlantillaDataMapper {
 
   /**
    * {@code monto_honorarios} es el total con IVA. Si el OCR ya trae subtotal e IVA, se conservan.
-   * El 15 % solo rellena el desglose ausente.
+   * Las tasas vienen de la vigencia a la fecha de la actuación. El IVA del total se separa con la
+   * tasa de IVA; la tasa de honorarios solo se usa cuando hay abono y no hay total del OCR.
    */
-  private static void desglosarHonorarios(Resolver r, Map<String, Object> ocr) {
+  private static void desglosarHonorarios(Resolver r, Map<String, Object> ocr, Tasas tasas) {
+    BigDecimal divisorIva = BigDecimal.ONE.add(tasas.tasaIva().movePointLeft(2));
     BigDecimal subtotalOcr = primeroMonto(ocr, "valor_honorarios_subtotal", "valor");
     BigDecimal ivaOcr = primeroMonto(ocr, "valor_iva_honorarios", "iva");
     BigDecimal total = monto(r.valor("monto_honorarios"));
@@ -860,7 +867,8 @@ public class CoactivaPlantillaDataMapper {
     }
     BigDecimal abono = monto(r.valor("monto_abono"));
     if (total == null && abono != null && subtotalOcr == null && ivaOcr == null) {
-      CoactivaHonorarios regla = CoactivaHonorarios.desdeAbono(abono);
+      CoactivaHonorarios regla =
+          CoactivaHonorarios.desdeAbono(abono, tasas.tasaHonorarios(), tasas.tasaIva());
       r.monto("monto_honorarios", regla.total());
       r.derivado("monto_honorarios", "valor_honorarios_subtotal", formatoMonto(regla.subtotal()));
       r.derivado("monto_honorarios", "valor_iva_honorarios", formatoMonto(regla.iva()));
@@ -884,12 +892,11 @@ public class CoactivaPlantillaDataMapper {
       iva = ivaOcr;
       subtotal = total.subtract(iva);
     } else {
-      // ponytail: 15 % fijo si el OCR no trae el desglose; pasar a CoactivaParametros cuando exista.
-      subtotal = total.divide(DIVISOR_IVA, 2, RoundingMode.HALF_UP);
+      subtotal = total.divide(divisorIva, 2, RoundingMode.HALF_UP);
       iva = total.subtract(subtotal);
     }
     if (subtotal.signum() < 0 || iva.signum() < 0) {
-      subtotal = total.divide(DIVISOR_IVA, 2, RoundingMode.HALF_UP);
+      subtotal = total.divide(divisorIva, 2, RoundingMode.HALF_UP);
       iva = total.subtract(subtotal);
     }
     r.derivado("monto_honorarios", "valor_honorarios_subtotal", formatoMonto(subtotal));
@@ -1280,7 +1287,38 @@ public class CoactivaPlantillaDataMapper {
       CoactivaDelegado delegado,
       String secretarioNombre,
       Config config,
-      LocalDate fechaActa) {}
+      LocalDate fechaActa,
+      Tasas tasasHonorarios) {
+
+    /** Sin tasas explícitas (p. ej. pruebas o flujos que no las cargan): 15 % y 15 % IVA. */
+    Fuentes(
+        CoactivaExpediente expediente,
+        List<CoactivaParticipante> participantes,
+        Map<String, Object> datosExtraidos,
+        CoactivaOficina oficina,
+        CoactivaDelegado delegado,
+        String secretarioNombre,
+        Config config,
+        LocalDate fechaActa) {
+      this(
+          expediente,
+          participantes,
+          datosExtraidos,
+          oficina,
+          delegado,
+          secretarioNombre,
+          config,
+          fechaActa,
+          null);
+    }
+  }
+
+  /** Tasas de honorarios de la fuente, o 15 % y 15 % IVA si no vienen. */
+  private static Tasas tasasHonorarios(Fuentes f) {
+    return f.tasasHonorarios() != null
+        ? f.tasasHonorarios()
+        : new Tasas(CoactivaHonorariosService.TASA_POR_DEFECTO, CoactivaHonorariosService.TASA_POR_DEFECTO);
+  }
 
   /**
    * @param valores variable → valor listo para la plantilla; solo contiene variables resueltas

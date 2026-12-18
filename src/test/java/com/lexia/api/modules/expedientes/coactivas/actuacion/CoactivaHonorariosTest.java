@@ -15,4 +15,14 @@ class CoactivaHonorariosTest {
     assertEquals(new BigDecimal("8.95"), h.iva());
     assertEquals(new BigDecimal("68.63"), h.total());
   }
+
+  @Test
+  void tasasVariablesSeAplicanAlAbono() {
+    CoactivaHonorarios h =
+        CoactivaHonorarios.desdeAbono(new BigDecimal("397.85"), new BigDecimal("16"), new BigDecimal("15"));
+
+    assertEquals(new BigDecimal("63.66"), h.subtotal());
+    assertEquals(new BigDecimal("9.55"), h.iva());
+    assertEquals(new BigDecimal("73.21"), h.total());
+  }
 }

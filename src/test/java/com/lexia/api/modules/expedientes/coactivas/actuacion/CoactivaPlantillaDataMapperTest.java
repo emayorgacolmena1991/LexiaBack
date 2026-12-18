@@ -526,6 +526,42 @@ class CoactivaPlantillaDataMapperTest {
     return exp;
   }
 
+  @Test
+  void honorariosSeCalculanConLasTasasDeLaVigencia() {
+    Map<String, Object> ocr = ocrCompleto();
+    ocr.remove("monto_honorarios");
+    ocr.put("abono", "397.85");
+    Fuentes base = fuentes(ocr);
+    Fuentes conTasas =
+        new Fuentes(
+            base.expediente(),
+            base.participantes(),
+            base.datosExtraidos(),
+            base.oficina(),
+            base.delegado(),
+            base.secretarioNombre(),
+            base.config(),
+            base.fechaActa(),
+            new com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas(
+                new BigDecimal("16"), new BigDecimal("15")));
+
+    PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(conTasas, AHORA);
+
+    assertEquals("73.21", datos.valores().get("monto_honorarios"));
+    assertEquals("63.66", datos.valores().get("valor_honorarios_subtotal"));
+  }
+
+  @Test
+  void sinTasasUsaQuinceYQuince() {
+    Map<String, Object> ocr = ocrCompleto();
+    ocr.remove("monto_honorarios");
+    ocr.put("abono", "397.85");
+
+    PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(fuentes(ocr), AHORA);
+
+    assertEquals("68.63", datos.valores().get("monto_honorarios"));
+  }
+
   static Map<String, Object> ocrCompleto() {
     Map<String, Object> ocr = new LinkedHashMap<>();
     ocr.put("juicio", "25-2024-26");
