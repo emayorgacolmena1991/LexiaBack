@@ -9,5 +9,11 @@ public interface CoactivaDocumentoDraftRepository extends JpaRepository<Coactiva
   Optional<CoactivaDocumentoDraft> findByTenantIdAndExpedienteIdAndActuacionTipo(
       UUID tenantId, UUID expedienteId, String actuacionTipo);
 
+  Optional<CoactivaDocumentoDraft> findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonoIdIsNull(
+      UUID tenantId, UUID expedienteId, String actuacionTipo);
+
+  Optional<CoactivaDocumentoDraft> findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonoId(
+      UUID tenantId, UUID expedienteId, String actuacionTipo, UUID abonoId);
+
   Optional<CoactivaDocumentoDraft> findByIdAndTenantId(UUID id, UUID tenantId);
 }

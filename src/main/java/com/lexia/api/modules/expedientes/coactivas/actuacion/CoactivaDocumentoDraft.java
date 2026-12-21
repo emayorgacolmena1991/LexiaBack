@@ -27,6 +27,10 @@ public class CoactivaDocumentoDraft {
   @Column(name = "plantilla_id", nullable = false)
   private UUID plantillaId;
 
+  /** Abono al que corresponde el documento (providencia o informe de honorarios); null si no aplica. */
+  @Column(name = "abono_id")
+  private UUID abonoId;
+
   @Column(name = "actuacion_tipo", nullable = false, length = 64)
   private String actuacionTipo;
 
@@ -65,7 +69,18 @@ public class CoactivaDocumentoDraft {
 
   public static CoactivaDocumentoDraft crear(
       UUID tenantId, UUID expedienteId, UUID plantillaId, String actuacionTipo, UUID createdBy) {
+    return crear(tenantId, expedienteId, plantillaId, actuacionTipo, createdBy, null);
+  }
+
+  public static CoactivaDocumentoDraft crear(
+      UUID tenantId,
+      UUID expedienteId,
+      UUID plantillaId,
+      String actuacionTipo,
+      UUID createdBy,
+      UUID abonoId) {
     CoactivaDocumentoDraft draft = new CoactivaDocumentoDraft();
+    draft.abonoId = abonoId;
     draft.id = UUID.randomUUID();
     draft.tenantId = tenantId;
     draft.expedienteId = expedienteId;
@@ -77,6 +92,10 @@ public class CoactivaDocumentoDraft {
     draft.createdAt = now;
     draft.updatedAt = now;
     return draft;
+  }
+
+  public UUID getAbonoId() {
+    return abonoId;
   }
 
   public UUID getId() {

@@ -11,6 +11,13 @@ import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaOficinaRepo
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipante;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaParticipanteRepository;
+import com.lexia.api.common.api.ApiException;
+import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo;
+import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoRepository;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbono;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoAnexo;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoAnexoRepository;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoRepository;
 import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService;
 import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas;
 import com.lexia.api.modules.expedientes.coactivas.ingesta.CoactivaActa;
@@ -67,6 +74,7 @@ public class CoactivaPlantillaDataMapper {
   static final String GARANTE = "GARANTE";
 
   private static final Locale ES = Locale.forLanguageTag("es-EC");
+  private static final DateTimeFormatter DDMMAAAA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
   private static final DateTimeFormatter FECHA_LARGA = DateTimeFormatter.ofPattern("d 'de' MMMM 'de' yyyy", ES);
   private static final DateTimeFormatter HORA = DateTimeFormatter.ofPattern("HH'h'mm", ES);
   private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
@@ -88,6 +96,9 @@ public class CoactivaPlantillaDataMapper {
   private final CoactivaActaRepository actas;
   private final AppUserRepository usuarios;
   private final CoactivaHonorariosService honorarios;
+  private final CoactivaAbonoRepository abonos;
+  private final CoactivaAbonoAnexoRepository anexos;
+  private final CoactivaArchivoRepository archivos;
   private final Config config;
   private final ZoneId zona;
 
@@ -101,6 +112,9 @@ public class CoactivaPlantillaDataMapper {
       CoactivaActaRepository actas,
       AppUserRepository usuarios,
       CoactivaHonorariosService honorarios,
+      CoactivaAbonoRepository abonos,
+      CoactivaAbonoAnexoRepository anexos,
+      CoactivaArchivoRepository archivos,
       @Value("${lexia.coactivas.plantillas.gerente-general:}") String gerenteGeneral,
       @Value("${lexia.coactivas.plantillas.correo-institucional:}") String correoInstitucional,
       @Value("${lexia.coactivas.plantillas.correo-estudio-juridico:}") String correoEstudioJuridico,
@@ -115,12 +129,20 @@ public class CoactivaPlantillaDataMapper {
     this.actas = actas;
     this.usuarios = usuarios;
     this.honorarios = honorarios;
+    this.abonos = abonos;
+    this.anexos = anexos;
+    this.archivos = archivos;
     this.config =
         new Config(gerenteGeneral, correoInstitucional, correoEstudioJuridico, parsearZonales(zonales));
     this.zona = ZoneId.of(zonaHoraria);
   }
 
   public PlantillaDatos mapear(CoactivaExpediente expediente) {
+    return mapear(expediente, null);
+  }
+
+  /** Datos para la plantilla. Con {@code abonoId} usa ese abono; sin él, el más reciente. */
+  public PlantillaDatos mapear(CoactivaExpediente expediente, UUID abonoId) {
     UUID tenantId = expediente.getTenantId();
     UUID expedienteId = expediente.getId();
     Optional<CoactivaDiagnostico> diagnostico =
@@ -150,6 +172,15 @@ public class CoactivaPlantillaDataMapper {
         expediente.getSaeUserId() == null
             ? null
             : usuarios.findById(expediente.getSaeUserId()).map(AppUser::getDisplayName).orElse(null);
+    CoactivaAbono abono =
+        abonoId == null
+            ? abonos
+                .findFirstByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaDescCreadoAtDesc(
+                    tenantId, expedienteId)
+                .orElse(null)
+            : abonos
+                .findByIdAndTenantIdAndExpedienteIdAndDeletedAtIsNull(abonoId, tenantId, expedienteId)
+                .orElseThrow(() -> ApiException.notFound("El abono no existe en este expediente."));
     Fuentes fuentes =
         new Fuentes(
             expediente,
@@ -160,7 +191,9 @@ public class CoactivaPlantillaDataMapper {
             secretario,
             config,
             fechaActa(tenantId, expediente.getActaEntregaId()),
-            honorarios.tasasEn(tenantId, LocalDate.now(zona)));
+            honorarios.tasasEn(tenantId, LocalDate.now(zona)),
+            abono,
+            anexosDelAbono(tenantId, abono));
     PlantillaDatos datos = construir(fuentes, ZonedDateTime.now(zona));
     if (!datos.discrepancias().isEmpty()) {
       LOG.warn(
@@ -169,6 +202,17 @@ public class CoactivaPlantillaDataMapper {
           datos.discrepancias());
     }
     return datos;
+  }
+
+  /** Comprobantes del abono en el orden en que se adjuntaron; los archivos borrados no entran. */
+  private List<CoactivaArchivo> anexosDelAbono(UUID tenantId, CoactivaAbono abono) {
+    if (abono == null) {
+      return List.of();
+    }
+    return anexos.findByTenantIdAndAbonoIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, abono.getId()).stream()
+        .map(a -> archivos.findByIdAndTenantIdAndDeletedAtIsNull(a.getArchivoId(), tenantId))
+        .flatMap(java.util.Optional::stream)
+        .toList();
   }
 
   private List<CoactivaDelegado> delegadosDeOficina(UUID tenantId, String oficinaCodigo, LocalDate fecha) {
@@ -301,7 +345,12 @@ public class CoactivaPlantillaDataMapper {
     r.sinComparar("banco_embargado", null, banco);
 
     completar(r, f, ocr, ahora);
-    return new PlantillaDatos(r.valores, r.discrepancias, f.datosExtraidos() != null, r.desdeOcr);
+    if (f.abono() != null) {
+      aplicarAbono(r, f.abono());
+    }
+    aplicarComplementos(r, f);
+    return new PlantillaDatos(
+        r.valores, r.discrepancias, f.datosExtraidos() != null, r.desdeOcr, f.anexos());
   }
 
   /** Mismo nombre tras limpiar tratamientos (p. ej. el OCR etiqueta al delegado como secretario). */
@@ -613,6 +662,7 @@ public class CoactivaPlantillaDataMapper {
     partirFecha(r, "fecha_embargo", "dia_embargo", "mes_embargo", "anio_embargo");
     partirFecha(r, "fecha_factura", "dia_factura", "mes_factura", "anio_factura");
     desglosarHonorarios(r, ocr, tasasHonorarios(f));
+    copiarLetrasSiAusente(r, "monto_honorarios");
     copiarLetrasSiAusente(r, "monto_embargo_1");
     copiarLetrasSiAusente(r, "monto_embargo_2");
     copiarLetrasSiAusente(r, "monto_embargo_3");
@@ -1193,6 +1243,13 @@ public class CoactivaPlantillaDataMapper {
       }
     }
 
+    /** Valor fijo (dato registrado): pisa lo que haya traído el OCR o un cálculo previo. */
+    void forzar(String variable, String valor) {
+      tratados.add(variable);
+      valores.put(variable, valor);
+      desdeOcr.remove(variable);
+    }
+
     /** Valor derivado (cálculo, partición de fecha): hereda el origen de {@code origen}. */
     void derivado(String origen, String variable, String valor) {
       ponerSiAusente(variable, valor);
@@ -1288,7 +1345,60 @@ public class CoactivaPlantillaDataMapper {
       String secretarioNombre,
       Config config,
       LocalDate fechaActa,
-      Tasas tasasHonorarios) {
+      Tasas tasasHonorarios,
+      CoactivaAbono abono,
+      List<CoactivaArchivo> anexos) {
+
+    /** Con abono registrado y sin comprobantes adjuntos. */
+    Fuentes(
+        CoactivaExpediente expediente,
+        List<CoactivaParticipante> participantes,
+        Map<String, Object> datosExtraidos,
+        CoactivaOficina oficina,
+        CoactivaDelegado delegado,
+        String secretarioNombre,
+        Config config,
+        LocalDate fechaActa,
+        Tasas tasasHonorarios,
+        CoactivaAbono abono) {
+      this(
+          expediente,
+          participantes,
+          datosExtraidos,
+          oficina,
+          delegado,
+          secretarioNombre,
+          config,
+          fechaActa,
+          tasasHonorarios,
+          abono,
+          List.of());
+    }
+
+    /** Con tasas, sin abono registrado (usa el OCR como respaldo). */
+    Fuentes(
+        CoactivaExpediente expediente,
+        List<CoactivaParticipante> participantes,
+        Map<String, Object> datosExtraidos,
+        CoactivaOficina oficina,
+        CoactivaDelegado delegado,
+        String secretarioNombre,
+        Config config,
+        LocalDate fechaActa,
+        Tasas tasasHonorarios) {
+      this(
+          expediente,
+          participantes,
+          datosExtraidos,
+          oficina,
+          delegado,
+          secretarioNombre,
+          config,
+          fechaActa,
+          tasasHonorarios,
+          null,
+          List.of());
+    }
 
     /** Sin tasas explícitas (p. ej. pruebas o flujos que no las cargan): 15 % y 15 % IVA. */
     Fuentes(
@@ -1309,7 +1419,9 @@ public class CoactivaPlantillaDataMapper {
           secretarioNombre,
           config,
           fechaActa,
-          null);
+          null,
+          null,
+          List.of());
     }
   }
 
@@ -1331,7 +1443,8 @@ public class CoactivaPlantillaDataMapper {
       Map<String, Object> valores,
       List<String> discrepancias,
       boolean analisisDisponible,
-      Set<String> desdeOcr) {
+      Set<String> desdeOcr,
+      List<CoactivaArchivo> anexos) {
 
     public PlantillaDatos {
       Map<String, Object> limpios = new LinkedHashMap<>();
@@ -1346,10 +1459,19 @@ public class CoactivaPlantillaDataMapper {
       valores = Map.copyOf(limpios);
       discrepancias = List.copyOf(discrepancias);
       desdeOcr = desdeOcr == null ? Set.of() : Set.copyOf(desdeOcr);
+      anexos = anexos == null ? List.of() : List.copyOf(anexos);
+    }
+
+    public PlantillaDatos(
+        Map<String, Object> valores,
+        List<String> discrepancias,
+        boolean analisisDisponible,
+        Set<String> desdeOcr) {
+      this(valores, discrepancias, analisisDisponible, desdeOcr, List.of());
     }
 
     public PlantillaDatos(Map<String, Object> valores, List<String> discrepancias, boolean analisisDisponible) {
-      this(valores, discrepancias, analisisDisponible, Set.of());
+      this(valores, discrepancias, analisisDisponible, Set.of(), List.of());
     }
 
     public boolean esDeOcr(String tag) {
@@ -1366,6 +1488,45 @@ public class CoactivaPlantillaDataMapper {
       Map<String, Object> completos = new HashMap<>(valores);
       faltantes.forEach(t -> completos.putIfAbsent(t, ""));
       return completos;
+    }
+  }
+
+  /**
+   * Abono registrado en la tabla: pisa el monto, la fecha, el comprobante y el desglose de
+   * honorarios que hubiera traído el OCR. Las tasas ya van guardadas en el abono.
+   */
+  private static void aplicarAbono(Resolver r, CoactivaAbono abono) {
+    BigDecimal monto = abono.getMonto();
+    String montoTexto = formatoMonto(monto);
+    r.forzar("monto_abono", montoTexto);
+    r.forzar("monto_abono_letras", letras(monto));
+    r.forzar("abono", montoTexto);
+    r.forzar("numero_comprobante_pago", abono.getComprobante());
+    r.forzar("fecha_comprobante_pago", fechaLarga(abono.getFecha()));
+    String detalle =
+        "Abono del " + abono.getFecha().format(DDMMAAAA) + " por $" + montoTexto + ", comprobante "
+            + abono.getComprobante();
+    r.forzar("detalle_abono", detalle);
+    r.forzar("detalle_abono_texto", detalle);
+    BigDecimal total = abono.getHonorariosTotal();
+    r.forzar("monto_honorarios", formatoMonto(total));
+    r.forzar("monto_honorarios_letras", letras(total));
+    r.forzar("valor_honorarios_subtotal", formatoMonto(abono.getHonorariosBase()));
+    r.forzar("valor_iva_honorarios", formatoMonto(abono.getHonorariosIva()));
+    r.forzar("valor", formatoMonto(abono.getHonorariosBase()));
+    r.forzar("iva", formatoMonto(abono.getHonorariosIva()));
+    r.forzar("total", formatoMonto(total));
+  }
+
+  /** Ciudad de la zonal desde la oficina; anexo del comprobante sin archivo vinculado. */
+  private static void aplicarComplementos(Resolver r, Fuentes f) {
+    if (f.oficina() != null && CoactivaTexto.blankToNull(f.oficina().getNombre()) != null) {
+      r.forzar("ciudad_zonal", f.oficina().getNombre().trim());
+    }
+    if (!f.anexos().isEmpty()) {
+      r.forzar("anexo_1", CoactivaAnexosImagen.MARCADOR);
+    } else {
+      r.ponerSiAusente("anexo_1", "Comprobante no adjunto");
     }
   }
 

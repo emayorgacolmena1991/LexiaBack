@@ -30,6 +30,10 @@ public final class CoactivaAbonoDtos {
       BigDecimal honorariosIva,
       BigDecimal honorariosTotal) {}
 
+  /** Comprobante adjunto a un abono. */
+  public record AnexoItem(
+      UUID id, UUID archivoId, String nombre, long tamanoBytes, int orden, java.time.Instant creadoAt) {}
+
   /** Abonos del expediente y su suma (monto retenido). */
   public record AbonosResponse(BigDecimal montoRetenido, List<AbonoItem> abonos) {}
 }

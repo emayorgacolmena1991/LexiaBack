@@ -14,6 +14,7 @@ import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDt
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.SolicitudResponse;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaPlantillaDataMapper.PlantillaDatos;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoRepository;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoRepository;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStorage;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStorage.StoredFile;
@@ -61,6 +62,7 @@ public class CoactivaActuacionService {
   private final CoactivaSolicitudRepository solicitudes;
   private final CoactivaArchivoRepository archivos;
   private final CoactivaArchivoStorage storage;
+  private final CoactivaAbonoRepository abonos;
   private final CoactivaPlantillaDataMapper mapper;
   private final DocxMinutaRenderer renderer;
   private final DocxPdfConverter pdfConverter;
@@ -74,6 +76,7 @@ public class CoactivaActuacionService {
       CoactivaSolicitudRepository solicitudes,
       CoactivaArchivoRepository archivos,
       CoactivaArchivoStorage storage,
+      CoactivaAbonoRepository abonos,
       CoactivaPlantillaDataMapper mapper,
       DocxMinutaRenderer renderer,
       DocxPdfConverter pdfConverter) {
@@ -85,6 +88,7 @@ public class CoactivaActuacionService {
     this.solicitudes = solicitudes;
     this.archivos = archivos;
     this.storage = storage;
+    this.abonos = abonos;
     this.mapper = mapper;
     this.renderer = renderer;
     this.pdfConverter = pdfConverter;
@@ -99,9 +103,11 @@ public class CoactivaActuacionService {
     Set<String> etapas = OPI.contains(parsed.name()) ? OPI : Set.of(parsed.name());
     CoactivaExpediente expediente = expedientes.require(principal.tenantId(), expedienteId);
     PlantillaDatos datos = mapper.mapear(expediente);
+    boolean conAbonos = abonos.existsByTenantIdAndExpedienteIdAndDeletedAtIsNull(principal.tenantId(), expedienteId);
     return plantillas
         .findByTenantIdAndEtapaInAndActivoTrueOrderByNombreAsc(principal.tenantId(), etapas)
         .stream()
+        .filter(p -> plantillaVisible(p.getCodigo(), conAbonos))
         .map(
             p ->
                 new PlantillaItem(
@@ -145,7 +151,7 @@ public class CoactivaActuacionService {
         marcadores.add(tag);
       }
     }
-    byte[] docx = renderer.renderPlantilla(ruta, valores);
+    byte[] docx = conAnexos(renderer.renderPlantilla(ruta, valores), datos);
     byte[] body = pdf ? pdfConverter.toPdf(docx) : docx;
     String nombre = nombreArchivo(plantilla.getNombre(), pdf ? ".pdf" : ".docx");
     String mime =
@@ -221,7 +227,9 @@ public class CoactivaActuacionService {
     if (!faltantes.isEmpty() && !permitirIncompleto) {
       throw datosIncompletos(faltantes, datos.analisisDisponible());
     }
-    byte[] pdf = pdfConverter.toPdf(renderer.renderPlantilla(ruta, datos.valoresConVacios(faltantes)));
+    byte[] pdf =
+        pdfConverter.toPdf(
+            conAnexos(renderer.renderPlantilla(ruta, datos.valoresConVacios(faltantes)), datos));
     String nombre = nombrePdf(plantilla.getNombre());
     UUID archivoId = UUID.randomUUID();
     StoredFile stored = storage.storeBytes(tenantId, archivoId, nombre, pdf);
@@ -461,6 +469,14 @@ public class CoactivaActuacionService {
     return clave;
   }
 
+  private static final Set<String> HONORARIOS_EMBARGO = Set.of("honorarios-providencia", "honorarios-informe");
+  private static final Set<String> HONORARIOS_ABONO = Set.of("honorarios-abono-providencia", "honorarios-abono-informe");
+
+  /** Con abonos registrados se ofrecen los formatos de abono; sin ellos, los de embargo. */
+  static boolean plantillaVisible(String codigo, boolean conAbonos) {
+    return conAbonos ? !HONORARIOS_EMBARGO.contains(codigo) : !HONORARIOS_ABONO.contains(codigo);
+  }
+
   private static boolean compatible(String plantillaEtapa, String etapaVerificada) {
     if (plantillaEtapa.equals(etapaVerificada)) {
       return true;
@@ -496,6 +512,15 @@ public class CoactivaActuacionService {
         mensaje,
         List.of(),
         Map.of("variablesFaltantes", faltantes));
+  }
+
+  /** Inserta los comprobantes del abono donde la plantilla tiene el campo de anexo. */
+  private byte[] conAnexos(byte[] docx, PlantillaDatos datos) {
+    List<byte[]> imagenes = new java.util.ArrayList<>();
+    for (CoactivaArchivo archivo : datos.anexos()) {
+      imagenes.add(storage.read(archivo));
+    }
+    return CoactivaAnexosImagen.insertar(docx, imagenes);
   }
 
   private Map<String, String> variablesDe(CoactivaPlantilla plantilla, PlantillaDatos datos) {

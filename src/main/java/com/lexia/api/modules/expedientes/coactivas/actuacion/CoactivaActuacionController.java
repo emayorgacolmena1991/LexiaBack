@@ -72,8 +72,11 @@ public class CoactivaActuacionController {
   }
 
   @GetMapping("/expedientes/{id}/actuaciones/{tipo}/variables")
-  public VariablesDocumentoResponse variables(@PathVariable UUID id, @PathVariable String tipo) {
-    return generacion.variables(id, tipo);
+  public VariablesDocumentoResponse variables(
+      @PathVariable UUID id,
+      @PathVariable String tipo,
+      @RequestParam(name = "abono", required = false) UUID abono) {
+    return generacion.variables(id, tipo, abono);
   }
 
   @PostMapping(
@@ -82,8 +85,9 @@ public class CoactivaActuacionController {
   public ResponseEntity<byte[]> preview(
       @PathVariable UUID id,
       @PathVariable String tipo,
+      @RequestParam(name = "abono", required = false) UUID abono,
       @RequestBody(required = false) PreviewDocumentoRequest request) {
-    Preview preview = generacion.previsualizar(id, tipo, request);
+    Preview preview = generacion.previsualizar(id, tipo, request, abono);
     return ResponseEntity.ok()
         .header("X-Draft-Id", preview.draftId().toString())
         .header(
@@ -99,8 +103,9 @@ public class CoactivaActuacionController {
   public ActuacionResponse publicar(
       @PathVariable UUID id,
       @PathVariable String tipo,
+      @RequestParam(name = "abono", required = false) UUID abono,
       @RequestBody(required = false) PublicarDocumentoRequest request) {
-    return generacion.publicar(id, tipo, request);
+    return generacion.publicar(id, tipo, request, abono);
   }
 
   @GetMapping("/actuaciones/{draftId}/download")

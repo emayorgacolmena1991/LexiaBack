@@ -584,4 +584,105 @@ class CoactivaPlantillaDataMapperTest {
             Map.of("numero_cuenta", "4400333333", "tipo", "AHORROS", "titular", "GARANTE", "monto_retenido", 80)));
     return ocr;
   }
+
+  private static com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbono abono398(Fuentes base) {
+    return com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbono.registrar(
+        TENANT,
+        base.expediente().getId(),
+        new BigDecimal("397.85"),
+        LocalDate.of(2026, 12, 18),
+        "12345",
+        new BigDecimal("15"),
+        new BigDecimal("15"),
+        new BigDecimal("59.68"),
+        new BigDecimal("8.95"),
+        new BigDecimal("68.63"),
+        null);
+  }
+
+  @Test
+  void abonoRegistradoPrevaleceSobreElOcr() {
+    Map<String, Object> ocr = ocrCompleto();
+    ocr.remove("monto_honorarios");
+    ocr.put("abono", "100.00");
+    Fuentes base = fuentes(ocr);
+    Fuentes conAbono =
+        new Fuentes(
+            base.expediente(), base.participantes(), base.datosExtraidos(), base.oficina(),
+            base.delegado(), base.secretarioNombre(), base.config(), base.fechaActa(),
+            new com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas(new BigDecimal("15"), new BigDecimal("15")), abono398(base));
+
+    PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(conAbono, AHORA);
+
+    assertEquals("397.85", datos.valores().get("monto_abono"));
+    assertEquals("TRESCIENTOS NOVENTA Y SIETE CON 85/100", datos.valores().get("monto_abono_letras"));
+    assertEquals("12345", datos.valores().get("numero_comprobante_pago"));
+    assertEquals("18 de diciembre de 2026", datos.valores().get("fecha_comprobante_pago"));
+    assertEquals("Abono del 18/12/2026 por $397.85, comprobante 12345", datos.valores().get("detalle_abono"));
+    assertEquals("68.63", datos.valores().get("monto_honorarios"));
+    assertEquals("SESENTA Y OCHO CON 63/100", datos.valores().get("monto_honorarios_letras"));
+    assertEquals("59.68", datos.valores().get("valor_honorarios_subtotal"));
+    assertEquals("8.95", datos.valores().get("valor_iva_honorarios"));
+    assertEquals("59.68", datos.valores().get("valor"));
+    assertEquals("8.95", datos.valores().get("iva"));
+    assertEquals("68.63", datos.valores().get("total"));
+    assertEquals("397.85", datos.valores().get("abono"));
+  }
+
+  @Test
+  void sinAbonoRegistradoUsaElOcrComoRespaldo() {
+    Map<String, Object> ocr = ocrCompleto();
+    ocr.remove("monto_honorarios");
+    ocr.put("abono", "397.85");
+    Fuentes f = fuentes(ocr);
+
+    PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(f, AHORA);
+
+    assertEquals("397.85", datos.valores().get("monto_abono"));
+    assertEquals("68.63", datos.valores().get("monto_honorarios"));
+    assertEquals("SESENTA Y OCHO CON 63/100", datos.valores().get("monto_honorarios_letras"));
+    assertFalse(datos.valores().containsKey("numero_comprobante_pago"));
+    assertFalse(datos.valores().containsKey("detalle_abono"));
+    assertEquals("Comprobante no adjunto", datos.valores().get("anexo_1"));
+    assertEquals("Portoviejo", datos.valores().get("ciudad_zonal"));
+  }
+
+  @Test
+  void deudorDosYGaranteDosVaciosSiNoExisten() {
+    Fuentes f = fuentes(ocrCompleto());
+
+    PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(f, AHORA);
+
+    assertTrue(blanco(datos.valores().get("nombre_deudor_principal_2")));
+    assertTrue(blanco(datos.valores().get("cedula_deudor_principal_2")));
+    assertTrue(blanco(datos.valores().get("nombre_garante_solidario_2")));
+    assertTrue(blanco(datos.valores().get("cedula_garante_solidario_2")));
+  }
+
+  private static boolean blanco(Object v) {
+    return v == null || v.toString().isBlank();
+  }
+
+  @Test
+  void anexosDelAbonoPonenElMarcadorEnElInforme() {
+    Map<String, Object> ocr = ocrCompleto();
+    ocr.remove("monto_honorarios");
+    ocr.put("abono", "397.85");
+    Fuentes base = fuentes(ocr);
+    com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo img =
+        com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo.create(
+            java.util.UUID.randomUUID(), TENANT, "EVIDENCIA", "comprobante.png", "image/png", 10L, "x", "ruta", null);
+    Fuentes conAnexo =
+        new Fuentes(
+            base.expediente(), base.participantes(), base.datosExtraidos(), base.oficina(),
+            base.delegado(), base.secretarioNombre(), base.config(), base.fechaActa(),
+            new com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas(
+                new BigDecimal("15"), new BigDecimal("15")),
+            abono398(base), List.of(img));
+
+    PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(conAnexo, AHORA);
+
+    assertEquals(CoactivaAnexosImagen.MARCADOR, datos.valores().get("anexo_1"));
+    assertEquals(List.of(img), datos.anexos());
+  }
 }

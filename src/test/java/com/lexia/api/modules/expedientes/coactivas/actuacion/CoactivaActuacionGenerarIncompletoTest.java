@@ -69,7 +69,7 @@ class CoactivaActuacionGenerarIncompletoTest {
     AuthContext.set(new AuthPrincipal(USER, UUID.randomUUID(), TENANT, UUID.randomUUID()));
     service =
         new CoactivaActuacionService(
-            authorization, expedientes, plantillas, actuaciones, null, null, archivos, storage, mapper,
+            authorization, expedientes, plantillas, actuaciones, null, null, archivos, storage, null, mapper,
             new DocxMinutaRenderer(), pdfConverter);
     expediente = CoactivaPlantillaDataMapperTest.expediente();
     expediente.confirmarEtapa("EMBARGO", USER);
