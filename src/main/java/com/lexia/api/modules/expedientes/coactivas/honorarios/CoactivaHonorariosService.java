@@ -3,6 +3,7 @@ package com.lexia.api.modules.expedientes.coactivas.honorarios;
 import com.lexia.api.modules.auth.AuthContext;
 import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaPermisos;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegado;
 import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosDtos.HonorariosItem;
 import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosDtos.HonorariosRequest;
 import com.lexia.api.modules.identity.AuthorizationService;
@@ -50,6 +51,24 @@ public class CoactivaHonorariosService {
     }
     CoactivaParametroHonorarios p = vigentes.get(0);
     return new Tasas(p.getTasaHonorarios(), p.getTasaIva());
+  }
+
+  /**
+   * Tasas del abogado responsable del expediente: las propias del delegado si las tiene; si no, las
+   * globales vigentes a la fecha.
+   */
+  @Transactional(readOnly = true)
+  public Tasas tasasDelegado(UUID tenantId, CoactivaDelegado delegado, LocalDate fecha) {
+    if (delegado != null && delegado.tieneTasasPropias()) {
+      return new Tasas(delegado.getTasaHonorarios(), delegado.getTasaIva());
+    }
+    return tasasEn(tenantId, fecha);
+  }
+
+  /** Igual que {@link #tasasDelegado}, a la fecha de hoy en la zona horaria configurada. */
+  @Transactional(readOnly = true)
+  public Tasas tasasDelegadoHoy(UUID tenantId, CoactivaDelegado delegado) {
+    return tasasDelegado(tenantId, delegado, LocalDate.now(zona));
   }
 
   /** Tasas vigentes hoy, en la zona horaria configurada. */

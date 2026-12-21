@@ -191,7 +191,7 @@ public class CoactivaPlantillaDataMapper {
             secretario,
             config,
             fechaActa(tenantId, expediente.getActaEntregaId()),
-            honorarios.tasasEn(tenantId, LocalDate.now(zona)),
+            honorarios.tasasDelegado(tenantId, delegadoExpediente, LocalDate.now(zona)),
             abono,
             anexosDelAbono(tenantId, abono));
     PlantillaDatos datos = construir(fuentes, ZonedDateTime.now(zona));

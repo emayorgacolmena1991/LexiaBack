@@ -1,7 +1,10 @@
 package com.lexia.api.modules.expedientes.coactivas.delegados;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -32,7 +35,17 @@ public final class CoactivaDelegadoDtos {
       String email,
       boolean activo,
       boolean vigente,
-      List<String> oficinas) {}
+      List<String> oficinas,
+      BigDecimal tasaHonorarios,
+      BigDecimal tasaIva) {}
+
+  /**
+   * Tasas propias del delegado. Ambas nulas = usar la tasa global. Si se envía una, deben enviarse
+   * las dos.
+   */
+  public record TasasDelegadoRequest(
+      @DecimalMin("0") @DecimalMax("100") BigDecimal tasaHonorarios,
+      @DecimalMin("0") @DecimalMax("100") BigDecimal tasaIva) {}
 
   public record DelegadoRequest(
       @NotBlank @Size(max = 200) String nombre,

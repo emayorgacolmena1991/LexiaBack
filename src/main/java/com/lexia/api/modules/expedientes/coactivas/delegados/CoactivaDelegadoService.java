@@ -12,9 +12,11 @@ import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDto
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.NumeracionOficioRequest;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaItem;
 import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.OficinaRequest;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoDtos.TasasDelegadoRequest;
 import com.lexia.api.modules.expedientes.coactivas.oficios.CoactivaOficioService;
 import com.lexia.api.modules.identity.AuthorizationService;
 import com.lexia.api.modules.tenancy.TenantParameterService;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -146,6 +148,26 @@ public class CoactivaDelegadoService {
         delegado.getVigenteHasta(),
         delegado.getEmail(),
         delegado.isActivo(),
+        principal.userId());
+    return toItem(delegado, codigosDe(principal.tenantId(), id));
+  }
+
+  /**
+   * Fija la tasa de honorarios y el IVA propios del delegado. Ambas nulas: vuelve a la tasa global.
+   */
+  @Transactional
+  public DelegadoItem guardarTasas(UUID id, TasasDelegadoRequest request) {
+    authorization.requirePermission(CoactivaPermisos.CONFIGURAR);
+    AuthPrincipal principal = AuthContext.require();
+    CoactivaDelegado delegado = require(principal.tenantId(), id);
+    boolean conPropias = request.tasaHonorarios() != null;
+    if (conPropias != (request.tasaIva() != null)) {
+      throw ApiException.badRequest(
+          "Indique la tasa de honorarios y el IVA, o deje ambas vacías para usar la tasa global.");
+    }
+    delegado.fijarTasas(
+        conPropias ? request.tasaHonorarios().setScale(2, RoundingMode.HALF_UP) : null,
+        conPropias ? request.tasaIva().setScale(2, RoundingMode.HALF_UP) : null,
         principal.userId());
     return toItem(delegado, codigosDe(principal.tenantId(), id));
   }
@@ -465,6 +487,8 @@ public class CoactivaDelegadoService {
         delegado.getEmail(),
         delegado.isActivo(),
         delegado.vigenteEn(LocalDate.now()),
-        oficinasAsignadas.stream().sorted().toList());
+        oficinasAsignadas.stream().sorted().toList(),
+        delegado.getTasaHonorarios(),
+        delegado.getTasaIva());
   }
 }

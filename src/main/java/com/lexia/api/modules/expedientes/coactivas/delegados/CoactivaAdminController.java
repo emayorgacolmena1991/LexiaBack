@@ -48,6 +48,12 @@ public class CoactivaAdminController {
     return service.actualizarDelegado(id, request);
   }
 
+  @PutMapping("/delegados/{id}/tasas-honorarios")
+  public DelegadoItem guardarTasas(
+      @PathVariable UUID id, @Valid @RequestBody CoactivaDelegadoDtos.TasasDelegadoRequest request) {
+    return service.guardarTasas(id, request);
+  }
+
   @DeleteMapping("/delegados/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void eliminar(@PathVariable UUID id) {

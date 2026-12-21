@@ -10,6 +10,8 @@ import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoRepository;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStorage;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStorage.StoredFile;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegado;
+import com.lexia.api.modules.expedientes.coactivas.delegados.CoactivaDelegadoRepository;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaActuacionDtos.HonorariosResponse;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaHonorarios;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
@@ -47,6 +49,7 @@ public class CoactivaAbonoService {
   private final CoactivaAbonoAnexoRepository anexos;
   private final CoactivaArchivoRepository archivos;
   private final CoactivaArchivoStorage storage;
+  private final CoactivaDelegadoRepository delegados;
 
   /** Máximo de comprobantes por abono y tamaño máximo de cada imagen. */
   static final int MAX_ANEXOS_POR_ABONO = 10;
@@ -59,7 +62,8 @@ public class CoactivaAbonoService {
       AuthorizationService authorization,
       CoactivaAbonoAnexoRepository anexos,
       CoactivaArchivoRepository archivos,
-      CoactivaArchivoStorage storage) {
+      CoactivaArchivoStorage storage,
+      CoactivaDelegadoRepository delegados) {
     this.abonos = abonos;
     this.honorarios = honorarios;
     this.expedientes = expedientes;
@@ -67,6 +71,17 @@ public class CoactivaAbonoService {
     this.anexos = anexos;
     this.archivos = archivos;
     this.storage = storage;
+    this.delegados = delegados;
+  }
+
+  /** Delegado (abogado) responsable del expediente; null si no tiene. */
+  private CoactivaDelegado delegadoDe(UUID tenantId, CoactivaExpediente expediente) {
+    if (expediente.getDelegadoId() == null) {
+      return null;
+    }
+    return delegados
+        .findByIdAndTenantIdAndDeletedAtIsNull(expediente.getDelegadoId(), tenantId)
+        .orElse(null);
   }
 
   @Transactional(readOnly = true)
@@ -192,7 +207,7 @@ public class CoactivaAbonoService {
         lista.stream().map(CoactivaAbono::getMonto).reduce(BigDecimal.ZERO, BigDecimal::add);
     BigDecimal hon =
         lista.stream().map(CoactivaAbono::getHonorariosTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
-    Tasas tasas = honorarios.tasasHoy(tenantId);
+    Tasas tasas = honorarios.tasasDelegadoHoy(tenantId, delegadoDe(tenantId, expediente));
     return new HonorariosResponse(
         true,
         lista.isEmpty() ? "Sin abonos registrados." : null,
@@ -207,7 +222,7 @@ public class CoactivaAbonoService {
     authorization.requirePermission(CoactivaPermisos.FINANCIERO);
     AuthPrincipal principal = AuthContext.require();
     UUID tenantId = principal.tenantId();
-    expedientes.require(tenantId, expedienteId);
+    CoactivaExpediente expediente = expedientes.require(tenantId, expedienteId);
 
     String comprobante = request.comprobante().trim();
     if (abonos.existsByTenantIdAndExpedienteIdAndComprobanteAndDeletedAtIsNull(
@@ -216,7 +231,8 @@ public class CoactivaAbonoService {
     }
 
     BigDecimal monto = request.monto().setScale(2, RoundingMode.HALF_UP);
-    Tasas tasas = honorarios.tasasEn(tenantId, request.fecha());
+    Tasas tasas =
+        honorarios.tasasDelegado(tenantId, delegadoDe(tenantId, expediente), request.fecha());
     CoactivaHonorarios calculo =
         CoactivaHonorarios.desdeAbono(monto, tasas.tasaHonorarios(), tasas.tasaIva());
 

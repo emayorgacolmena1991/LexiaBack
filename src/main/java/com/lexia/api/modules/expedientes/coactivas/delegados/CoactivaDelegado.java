@@ -8,6 +8,7 @@ import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -50,6 +51,14 @@ public class CoactivaDelegado implements Persistable<UUID> {
 
   @Column(nullable = false)
   private boolean activo;
+
+  /** Porcentaje de honorarios propio del delegado; nulo = usa la tasa global. */
+  @Column(name = "tasa_honorarios", precision = 5, scale = 2)
+  private BigDecimal tasaHonorarios;
+
+  /** IVA propio del delegado sobre los honorarios; nulo = usa la tasa global. */
+  @Column(name = "tasa_iva", precision = 5, scale = 2)
+  private BigDecimal tasaIva;
 
   @Column(name = "created_at", nullable = false)
   private Instant createdAt;
@@ -132,6 +141,27 @@ public class CoactivaDelegado implements Persistable<UUID> {
     this.activo = activo;
     this.updatedBy = userId;
     this.updatedAt = Instant.now();
+  }
+
+  /** Fija (o limpia, con nulos) las tasas propias del delegado. */
+  public void fijarTasas(BigDecimal tasaHonorarios, BigDecimal tasaIva, UUID userId) {
+    this.tasaHonorarios = tasaHonorarios;
+    this.tasaIva = tasaIva;
+    this.updatedBy = userId;
+    this.updatedAt = Instant.now();
+  }
+
+  public BigDecimal getTasaHonorarios() {
+    return tasaHonorarios;
+  }
+
+  public BigDecimal getTasaIva() {
+    return tasaIva;
+  }
+
+  /** True si el delegado tiene tasas propias (ambas fijadas). */
+  public boolean tieneTasasPropias() {
+    return tasaHonorarios != null && tasaIva != null;
   }
 
   public void softDelete(UUID userId) {

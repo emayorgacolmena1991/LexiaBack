@@ -1449,7 +1449,9 @@ public class CoactivaExpedienteService {
         d.getEmail(),
         d.isActivo(),
         d.vigenteEn(LocalDate.now()),
-        List.of());
+        List.of(),
+        d.getTasaHonorarios(),
+        d.getTasaIva());
   }
 
   public record NuevoExpediente(
