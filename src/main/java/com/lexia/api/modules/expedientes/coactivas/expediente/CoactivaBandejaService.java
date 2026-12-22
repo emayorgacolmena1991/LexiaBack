@@ -139,7 +139,8 @@ public class CoactivaBandejaService {
               archivosPorExpediente.getOrDefault(e.getId(), 0L),
               e.isSuspendido(),
               e.getFechaUltimaActuacion(),
-              e.getUpdatedAt()));
+              e.getUpdatedAt(),
+              e.getFojas()));
     }
 
     return new BandejaResponse(

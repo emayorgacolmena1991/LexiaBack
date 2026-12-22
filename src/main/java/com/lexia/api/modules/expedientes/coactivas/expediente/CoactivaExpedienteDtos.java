@@ -48,7 +48,8 @@ public final class CoactivaExpedienteDtos {
       long archivos,
       boolean suspendido,
       LocalDate fechaUltimaActuacion,
-      Instant updatedAt) {}
+      Instant updatedAt,
+      Integer fojas) {}
 
   public record BandejaResponse(
       List<ExpedienteResumen> items,

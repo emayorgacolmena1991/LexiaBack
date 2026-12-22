@@ -386,7 +386,7 @@ public class CoactivaExpedienteAnalisisWorker {
           truncate(parsed.error(), 300));
       return Resultado.error(ctx.etapa(), promptId, parsed.error());
     }
-    return Resultado.ok(ctx.etapa(), promptId, parsed.diagnostico());
+    return Resultado.ok(ctx.etapa(), promptId, parsed.diagnostico()).conFojas(extraido.paginas());
   }
 
   record Paso2(ObjectNode unido, String error) {}
@@ -601,6 +601,10 @@ public class CoactivaExpedienteAnalisisWorker {
           if (vigente) {
             expediente.marcarAnalizado();
             expediente.setEtapaSugeridaIa(diag.etapaNormalizada());
+            // Fojas que contó el OCR; un valor escrito a mano no se pisa.
+            if (expediente.getFojas() == null && resultado.fojas() != null && resultado.fojas() > 0) {
+              expediente.setFojas(resultado.fojas());
+            }
             eventos.save(
                 CoactivaEvento.create(
                     tenantId,
@@ -1183,17 +1187,21 @@ public class CoactivaExpedienteAnalisisWorker {
   record Previo(UUID id, UUID archivoId, String json, Instant fecha) {}
 
   private record Resultado(
-      String etapa, Long promptId, CoactivaDiagnostico diagnostico, String error, boolean calidad) {
+      String etapa, Long promptId, CoactivaDiagnostico diagnostico, String error, boolean calidad, Integer fojas) {
     static Resultado ok(String etapa, Long promptId, CoactivaDiagnostico diagnostico) {
-      return new Resultado(etapa, promptId, diagnostico, null, false);
+      return new Resultado(etapa, promptId, diagnostico, null, false, null);
     }
 
     static Resultado error(String etapa, Long promptId, String error) {
-      return new Resultado(etapa, promptId, null, error, false);
+      return new Resultado(etapa, promptId, null, error, false, null);
     }
 
     static Resultado calidad(String etapa, Long promptId, String error) {
-      return new Resultado(etapa, promptId, null, error, true);
+      return new Resultado(etapa, promptId, null, error, true, null);
+    }
+
+    Resultado conFojas(int fojas) {
+      return new Resultado(etapa, promptId, diagnostico, error, calidad, fojas);
     }
   }
 }
