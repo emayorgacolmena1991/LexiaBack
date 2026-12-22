@@ -140,6 +140,44 @@ class CoactivaSugerenciasServiceTest {
     assertTrue(c.faltan().isEmpty());
   }
 
+  private static CoactivaParticipante persona(String nombre, String cedula) {
+    CoactivaParticipante p = mock(CoactivaParticipante.class);
+    when(p.getNombreCompleto()).thenReturn(nombre);
+    when(p.getIdentificacion()).thenReturn(cedula);
+    return p;
+  }
+
+  private static Map<String, Object> noti(String persona, String cedula, String medio, String fecha) {
+    return Map.of("persona", persona, "identificacion", cedula, "medio", medio, "fecha", fecha, "firmada", true);
+  }
+
+  @Test
+  void personaSinCedulaEnElExpedienteCoincidePorNombreConSuNotificacion() {
+    var personas = CoactivaSugerenciasService.Personas.de(List.of(persona("Ballón Delgado Cinthia Marisol", null)));
+    var notis = CoactivaSugerenciasService.leerNotificaciones(
+        List.of(noti("BALLON DELGADO CINTHIA MARISOL", "1312729427", "PERSONAL", "2026-03-10")), personas);
+
+    var c = CoactivaSugerenciasService.citacion(notis, personas.etiquetas());
+
+    assertEquals(List.of("Ballón Delgado Cinthia Marisol"), c.citados());
+    assertTrue(c.faltan().isEmpty());
+  }
+
+  @Test
+  void personaQueNoEstaEnElExpedienteSeMuestraConSuNombreYCedula() {
+    var personas = CoactivaSugerenciasService.Personas.de(List.of(persona("BALLON DELGADO CINTHIA MARISOL", "1312729427")));
+    var notis = CoactivaSugerenciasService.leerNotificaciones(
+        List.of(
+            noti("BALLON DELGADO CINTHIA MARISOL", "1312729427", "PERSONAL", "2026-03-10"),
+            noti("ALVIA DELGADO SANTA MARIBEL", "1305131854", "BOLETA", "2026-03-11")),
+        personas);
+
+    var c = CoactivaSugerenciasService.citacion(notis, personas.etiquetas());
+
+    assertEquals(List.of("BALLON DELGADO CINTHIA MARISOL (1312729427)"), c.citados());
+    assertEquals(List.of("ALVIA DELGADO SANTA MARIBEL (1305131854)"), c.faltan());
+  }
+
   // --- Servicio --------------------------------------------------------------------------------
 
   @Test

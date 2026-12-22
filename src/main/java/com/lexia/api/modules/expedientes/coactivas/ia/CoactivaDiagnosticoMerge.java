@@ -170,7 +170,9 @@ public final class CoactivaDiagnosticoMerge {
     List<Documento> unidos = unirDocumentos(documentos(previo), nuevosDocs);
     Map<String, Object> datos = datos(previo);
     if (datosNuevos != null) {
-      for (Map.Entry<String, Object> e : datosNuevos.entrySet()) {
+      Map<String, Object> nuevos = new LinkedHashMap<>(datosNuevos);
+      CoactivaParejasPersona.alinear(datos::get, datos::remove, nuevos::get, nuevos::remove, true);
+      for (Map.Entry<String, Object> e : nuevos.entrySet()) {
         if (util(e.getValue())) {
           datos.put(e.getKey(), e.getValue());
         }

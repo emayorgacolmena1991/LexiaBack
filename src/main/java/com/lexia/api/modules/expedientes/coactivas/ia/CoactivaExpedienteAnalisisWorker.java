@@ -804,37 +804,9 @@ public class CoactivaExpedienteAnalisisWorker {
     return n;
   }
 
-  /** Codeudores y garantes solidarios que la IA lee en el análisis: se dan de alta si aún no existen. */
+  /** Codeudores, garantes y segundo deudor que la IA lee en el análisis: se dan de alta si aún no existen. */
   private void sincronizarPersonas(UUID tenantId, UUID expedienteId, Map<String, Object> datos) {
-    if (datos == null) {
-      return;
-    }
-    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.CODEUDOR, "codeudor");
-    sincronizarRol(tenantId, expedienteId, datos, CoactivaParticipante.GARANTE, "garante_solidario");
-  }
-
-  private void sincronizarRol(UUID tenantId, UUID expedienteId, Map<String, Object> datos, String rol, String clave) {
-    for (int i = 1; i <= 2; i++) {
-      Object valor = datos.get("nombre_" + clave + "_" + i);
-      String nombre = valor == null ? null : CoactivaTexto.sanitizarDeudor(valor.toString());
-      if (nombre == null || nombre.isBlank()) {
-        continue;
-      }
-      int orden = i;
-      boolean existe =
-          participantes.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, expedienteId).stream()
-              .anyMatch(p -> rol.equals(p.getRol()) && p.getOrden() == orden);
-      if (existe) {
-        continue;
-      }
-      CoactivaParticipante persona = CoactivaParticipante.create(tenantId, expedienteId, rol, i, nombre, "IA");
-      Object cedula = datos.get("cedula_" + clave + "_" + i);
-      String identificacion = cedula == null ? null : CoactivaTexto.normalizarIdentificacion(cedula.toString());
-      if (identificacion != null) {
-        persona.setIdentificacion(identificacion, CoactivaExpedienteService.tipoIdentificacionDe(identificacion));
-      }
-      participantes.save(persona);
-    }
+    new CoactivaPersonasSincronizador(participantes).sincronizar(tenantId, expedienteId, datos);
   }
 
   private static String textoConHistorial(String ocr, Previo previo) {
@@ -908,7 +880,11 @@ public class CoactivaExpedienteAnalisisWorker {
       return (ObjectNode) nodo.deepCopy();
     }
     ObjectNode nuevo = (ObjectNode) nodo;
-    llenarDatos(objeto(base, "datos_extraidos"), nuevo.get("datos_extraidos"));
+    ObjectNode datosBase = objeto(base, "datos_extraidos");
+    if (nuevo.get("datos_extraidos") instanceof ObjectNode datosNuevos) {
+      CoactivaParejasPersona.alinear(datosBase::get, datosBase::remove, datosNuevos::get, datosNuevos::remove, false);
+    }
+    llenarDatos(datosBase, nuevo.get("datos_extraidos"));
     base.set(
         "documentos_identificados",
         unirDocumentos(base.get("documentos_identificados"), nuevo.get("documentos_identificados")));

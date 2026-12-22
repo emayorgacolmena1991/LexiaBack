@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1/coactivas/expedientes/{expedienteId}/sugerencias")
+@RequestMapping("/api/v1/coactivas/expedientes/{expedienteId}")
 @ConditionalOnProperty(name = "lexia.auth.enabled", havingValue = "true")
 public class CoactivaSugerenciasController {
 
@@ -22,16 +22,22 @@ public class CoactivaSugerenciasController {
     this.service = service;
   }
 
-  @GetMapping
+  @GetMapping("/sugerencias")
   public CoactivaSugerenciasService.Sugerencias sugerencias(@PathVariable UUID expedienteId) {
     return service.sugerencias(expedienteId);
   }
 
-  @PostMapping("/{campo}/confirmar")
+  @PostMapping("/sugerencias/{campo}/confirmar")
   public CoactivaSugerenciasService.Sugerencias confirmar(
       @PathVariable UUID expedienteId,
       @PathVariable String campo,
       @RequestBody(required = false) ConfirmarRequest request) {
     return service.confirmar(expedienteId, campo, request == null ? null : request.delegadoId());
+  }
+
+  /** Agrega los intervinientes del último análisis de IA que aún no están en el expediente. */
+  @PostMapping("/sincronizar-personas")
+  public CoactivaSugerenciasService.PersonasSincronizadas sincronizarPersonas(@PathVariable UUID expedienteId) {
+    return service.sincronizarPersonas(expedienteId);
   }
 }

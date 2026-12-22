@@ -134,6 +134,15 @@ public final class CoactivaDiagnosticoParser {
       - fecha_embargo, fecha_providencia, fecha_orden_pago_inmediato: buscar providencias y oficios con fecha explícita.
       - numero_comprobante_pago: patrón "comprobante No. <numero>" o "documento No. <numero>".
       - calidad_coactivado / calidad_embargado: "deudor principal", "garante solidario", "codeudor", "fiador".
+      - INTERVINIENTES (deudores, codeudores y garantes): toma el rol del pagaré, del título de crédito o del auto de pago.
+        nombre_deudor_principal_1 es el primer deudor que nombra el título; nombre_deudor_principal_2 es otro deudor que firma
+        como deudor, deudora o cónyuge del deudor (no un garante ni un codeudor). nombre_codeudor_N solo si el documento dice
+        "codeudor"; nombre_garante_solidario_N solo si dice "garante" o "fiador".
+      - Cédula de cada interviniente: el número de 10 dígitos (o RUC de 13) que está junto a SU nombre, en la misma frase o línea.
+        Nunca tomes la cédula de otra persona del mismo párrafo. Si junto al nombre no hay cédula, cedula_* es null.
+      - Una persona va en un solo puesto: no la repitas como deudor y como codeudor o garante. Mantén el mismo orden
+        (_1, _2) que en el título de crédito.
+      - notificaciones_opi: en cada entrada, persona e identificacion son de la misma persona citada, tal como constan en la razón.
       - nombre_depositario: Busca el nombre completo de la persona que sigue o antecede a la frase "DEPOSITARIO(A) JUDICIAL" o "Depositario Judicial".
       - cedula_depositario: Busca el número de 10 dígitos que aparece en la misma oración o párrafo que el nombre del depositario.
       - titulo_secretario / titulo_delegado / titulo_depositario: Extrae la abreviatura exacta del título (Abg., Ing., Lcda., Dr.) que precede al nombre de la persona en el texto, tal cual está escrita.

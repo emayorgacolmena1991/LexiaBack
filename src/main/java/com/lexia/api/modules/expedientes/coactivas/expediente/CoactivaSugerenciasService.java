@@ -10,6 +10,7 @@ import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisis;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisisRepository;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnostico;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnosticoParser;
+import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaPersonasSincronizador;
 import com.lexia.api.modules.identity.AuthorizationService;
 import java.math.BigDecimal;
 import java.text.Normalizer;
@@ -18,6 +19,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -153,6 +155,36 @@ public class CoactivaSugerenciasService {
     return construir(tenantId, expedienteId, exp);
   }
 
+  public record PersonasSincronizadas(int agregadas) {}
+
+  /**
+   * Agrega al expediente los intervinientes del último análisis que aún no están (segundo deudor,
+   * codeudores y garantes). No llama a la IA ni modifica a quienes ya existen.
+   */
+  @Transactional
+  public PersonasSincronizadas sincronizarPersonas(UUID expedienteId) {
+    authorization.requirePermission(CoactivaPermisos.ESCRIBIR);
+    AuthPrincipal principal = AuthContext.require();
+    UUID tenantId = principal.tenantId();
+    requireExpediente(tenantId, expedienteId);
+    Map<String, Object> datos = datosVigentes(tenantId, expedienteId);
+    if (datos.isEmpty()) {
+      throw ApiException.badRequest("El expediente no tiene un análisis de IA del que leer los intervinientes.");
+    }
+    int agregadas = new CoactivaPersonasSincronizador(participantes).sincronizar(tenantId, expedienteId, datos);
+    if (agregadas > 0) {
+      eventos.save(
+          CoactivaEvento.create(
+              tenantId,
+              expedienteId,
+              "PERSONAS_SINCRONIZADAS",
+              "Intervinientes actualizados desde el análisis de IA",
+              agregadas + (agregadas == 1 ? " persona agregada" : " personas agregadas"),
+              principal.userId()));
+    }
+    return new PersonasSincronizadas(agregadas);
+  }
+
   // --- Reglas puras (sin base de datos) -------------------------------------------------------
 
   /**
@@ -189,26 +221,64 @@ public class CoactivaSugerenciasService {
     return new Citacion(fecha, citados, faltan);
   }
 
-  /** Lee {@code notificaciones_opi}. Entradas sin persona identificable se descartan. */
-  public static List<Notificacion> leerNotificaciones(Object raw) {
+  /**
+   * Personas del expediente. {@code etiquetas}: clave → «NOMBRE (cédula)». {@code alias}: cédula o
+   * nombre normalizado → clave, para que la misma persona no cuente dos veces.
+   */
+  public record Personas(Map<String, String> etiquetas, Map<String, String> alias) {
+
+    public static Personas de(List<CoactivaParticipante> gente) {
+      Map<String, String> etiquetas = new LinkedHashMap<>();
+      Map<String, String> alias = new HashMap<>();
+      for (CoactivaParticipante p : gente) {
+        String cedula = digitos(p.getIdentificacion());
+        String nombre = normalizar(p.getNombreCompleto());
+        String clave = cedula.length() >= 6 ? cedula : nombre.isEmpty() ? null : nombre;
+        if (clave == null) continue;
+        etiquetas.putIfAbsent(clave, etiqueta(p.getNombreCompleto(), cedula));
+        if (cedula.length() >= 6) alias.putIfAbsent(cedula, clave);
+        if (!nombre.isEmpty()) alias.putIfAbsent(nombre, clave);
+      }
+      return new Personas(etiquetas, alias);
+    }
+  }
+
+  /**
+   * Lee {@code notificaciones_opi}. Cada notificación se asigna a la persona del expediente con su
+   * cédula o, si no, con su nombre. Una persona que no está en el expediente se agrega a las
+   * etiquetas con el nombre de la notificación. Entradas sin persona identificable se descartan.
+   */
+  public static List<Notificacion> leerNotificaciones(Object raw, Personas personas) {
     List<Notificacion> out = new ArrayList<>();
     if (!(raw instanceof List<?> lista)) return out;
     for (Object o : lista) {
       if (!(o instanceof Map<?, ?> m)) continue;
-      String clave = clave(m);
-      if (clave == null) continue;
+      String cedula = m.get("identificacion") instanceof String s ? digitos(s) : "";
+      String persona = m.get("persona") instanceof String s ? s : "";
+      String nombre = normalizar(persona);
+      String clave;
+      if (cedula.length() >= 6 && personas.alias().containsKey(cedula)) clave = personas.alias().get(cedula);
+      else if (!nombre.isEmpty() && personas.alias().containsKey(nombre)) clave = personas.alias().get(nombre);
+      else if (cedula.length() >= 6) clave = cedula;
+      else if (!nombre.isEmpty()) clave = nombre;
+      else continue;
+      personas.etiquetas().putIfAbsent(clave, etiqueta(persona, cedula));
       String medio = m.get("medio") instanceof String s ? s.trim().toUpperCase(Locale.ROOT) : "";
       out.add(new Notificacion(clave, medio, fecha(m.get("fecha")), Boolean.TRUE.equals(m.get("firmada"))));
     }
     return out;
   }
 
-  /** Clave de persona: la cédula (solo dígitos) o, si no hay, el nombre normalizado. */
-  static String clave(Map<?, ?> m) {
-    String id = m.get("identificacion") instanceof String s ? s.replaceAll("\\D", "") : "";
-    if (id.length() >= 6) return id;
-    String nombre = m.get("persona") instanceof String s ? normalizar(s) : "";
-    return nombre.isEmpty() ? null : nombre;
+  /** «NOMBRE (cédula)»; sin nombre, solo la cédula. */
+  static String etiqueta(String nombre, String cedula) {
+    String n = nombre == null ? "" : nombre.trim();
+    String c = digitos(cedula);
+    if (n.isEmpty()) return c;
+    return c.length() >= 6 ? n + " (" + c + ")" : n;
+  }
+
+  private static String digitos(String s) {
+    return s == null ? "" : s.replaceAll("\\D", "");
   }
 
   static LocalDate fecha(Object v) {
@@ -266,8 +336,10 @@ public class CoactivaSugerenciasService {
 
     items.add(etapa(exp));
 
-    Map<String, String> personas = personasDelExpediente(tenantId, expedienteId);
-    Citacion c = citacion(leerNotificaciones(datos.get("notificaciones_opi")), personas);
+    Personas personas =
+        Personas.de(participantes.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, expedienteId));
+    List<Notificacion> notificaciones = leerNotificaciones(datos.get("notificaciones_opi"), personas);
+    Citacion c = citacion(notificaciones, personas.etiquetas());
     items.add(citacionItem(exp, c));
 
     Optional<BigDecimal> montoIa = monto(datos.get("monto_credito_original"));
@@ -316,8 +388,8 @@ public class CoactivaSugerenciasService {
     }
     String detalle =
         c.faltan().isEmpty()
-            ? "Todas las personas citadas. Última citación: " + String.join(", ", c.citados())
-            : "Falta citar a: " + String.join(", ", c.faltan());
+            ? "Todas las personas citadas. Última citación: " + String.join("; ", c.citados())
+            : "Falta citar a: " + String.join("; ", c.faltan());
     return new Sugerencia(CAMPO_FECHA_CITACION_OPI, "Notificación OPI (citación)", ESTADO_SUGERIDO,
         c.fecha().toString(), null, null, detalle);
   }
@@ -338,17 +410,6 @@ public class CoactivaSugerenciasService {
     }
     return new Sugerencia(CAMPO_DELEGADO, "Delegado", ESTADO_SIN_COINCIDENCIA, nombreIa, null, null,
         "La IA lo nombra, pero no coincide con un delegado. Elige uno de la lista o crea el delegado.");
-  }
-
-  /** Personas del expediente (titular, codeudores y garantes) por clave, con su nombre para mostrar. */
-  private Map<String, String> personasDelExpediente(UUID tenantId, UUID expedienteId) {
-    Map<String, String> out = new LinkedHashMap<>();
-    for (CoactivaParticipante p : participantes.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, expedienteId)) {
-      String clave = clave(Map.of("identificacion", p.getIdentificacion() == null ? "" : p.getIdentificacion(),
-          "persona", p.getNombreCompleto() == null ? "" : p.getNombreCompleto()));
-      if (clave != null) out.putIfAbsent(clave, p.getNombreCompleto() == null ? clave : p.getNombreCompleto());
-    }
-    return out;
   }
 
   private Sugerencia sugerencia(String campo, String etiqueta, String actual, String sugerido, String detalle) {
