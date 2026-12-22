@@ -99,7 +99,11 @@ public class CoactivaExpedienteCompletoService {
     List<String> omitidos = new ArrayList<>();
     for (CoactivaArchivo archivo : orden) {
       try {
-        piezas.add(new Pieza(titulo(archivo), aPdf(archivo, storage.read(archivo))));
+        byte[] pdf = aPdf(archivo, storage.read(archivo));
+        if (!esPdfLegible(pdf)) {
+          throw new IllegalArgumentException("PDF ilegible");
+        }
+        piezas.add(new Pieza(titulo(archivo), pdf));
       } catch (RuntimeException ex) {
         LOG.warn("Expediente completo {}: se omite archivo={} ({})", expedienteId, archivo.getId(), ex.getMessage());
         omitidos.add(archivo.getNombreOriginal());
@@ -180,6 +184,18 @@ public class CoactivaExpedienteCompletoService {
       return out.toByteArray();
     } catch (IOException ex) {
       throw new IllegalArgumentException("imagen ilegible", ex);
+    }
+  }
+
+  /**
+   * Un PDF que PDFBox no puede abrir haría fallar la unión de todo el expediente. Se valida antes
+   * de sumarlo, para omitir solo esa pieza.
+   */
+  static boolean esPdfLegible(byte[] pdf) {
+    try (PDDocument doc = Loader.loadPDF(new RandomAccessReadBuffer(pdf))) {
+      return doc.getNumberOfPages() > 0;
+    } catch (IOException | RuntimeException ex) {
+      return false;
     }
   }
 

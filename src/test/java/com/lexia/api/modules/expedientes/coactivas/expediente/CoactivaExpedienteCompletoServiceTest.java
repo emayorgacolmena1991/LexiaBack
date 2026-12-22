@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -126,6 +127,13 @@ class CoactivaExpedienteCompletoServiceTest {
     CoactivaArchivo zip = CoactivaArchivo.create(UUID.randomUUID(), TENANT, "OTRO", "anexos.zip", "application/zip", 1, "x", "p", null);
 
     assertThatThrownBy(() -> service.aPdf(zip, new byte[] {1})).hasMessageContaining("no soportado");
+  }
+
+  @Test
+  void pdfIlegibleNoSeAceptaComoPieza() throws Exception {
+    assertThat(CoactivaExpedienteCompletoService.esPdfLegible(pdf(2))).isTrue();
+    assertThat(CoactivaExpedienteCompletoService.esPdfLegible("no es un pdf".getBytes(StandardCharsets.UTF_8))).isFalse();
+    assertThat(CoactivaExpedienteCompletoService.esPdfLegible(new byte[0])).isFalse();
   }
 
   private static CoactivaArchivo archivo(String tipo, String nombre, int dias) {
