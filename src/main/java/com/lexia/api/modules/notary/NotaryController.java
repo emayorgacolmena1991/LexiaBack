@@ -158,6 +158,36 @@ public class NotaryController {
     return notary.pendingPartnershipsForNotary();
   }
 
+  @PostMapping("/partnerships/invitar-bufete")
+  public NotaryDtos.PartnershipDto invitarBufete(@RequestBody NotaryDtos.InvitarBufeteBody body) {
+    return notary.invitarBufete(body);
+  }
+
+  @GetMapping("/partnerships/invitaciones-enviadas")
+  public List<NotaryDtos.PartnershipDto> invitacionesEnviadas() {
+    return notary.invitacionesEnviadas();
+  }
+
+  @GetMapping("/partnerships/vinculados")
+  public List<NotaryDtos.PartnershipDto> vinculados() {
+    return notary.vinculados();
+  }
+
+  @GetMapping("/partnerships/invitaciones-recibidas")
+  public List<NotaryDtos.PartnershipDto> invitacionesRecibidas() {
+    return notary.invitacionesRecibidas();
+  }
+
+  @PostMapping("/partnerships/{id}/aceptar")
+  public NotaryDtos.PartnershipDto aceptarInvitacion(@PathVariable UUID id) {
+    return notary.aceptarInvitacion(id);
+  }
+
+  @PostMapping("/partnerships/{id}/rechazar-invitacion")
+  public NotaryDtos.PartnershipDto rechazarInvitacion(@PathVariable UUID id) {
+    return notary.rechazarInvitacion(id);
+  }
+
   @PostMapping("/partnerships/{id}/aprobar")
   public NotaryDtos.PartnershipDto approvePartnership(@PathVariable UUID id) {
     return notary.approvePartnership(id);
@@ -176,6 +206,14 @@ public class NotaryController {
   @PostMapping("/asignaciones/limpiar")
   public void clearAssignments() {
     notary.clearAssignments();
+  }
+
+  @GetMapping("/remisiones/enviadas")
+  public NotaryDtos.EnviosBufetePage enviadas(
+      @RequestParam(required = false) String estado,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    return notary.enviosDelBufete(estado, page, size);
   }
 
   @GetMapping("/remisiones")

@@ -34,6 +34,8 @@ public final class NotaryDtos {
 
   public record RequestPartnershipBody(String notaryTenantCode, String notaryRuc) {}
 
+  public record InvitarBufeteBody(String firmRuc, String firmTenantCode) {}
+
   public record SetAssignmentBody(boolean active) {}
 
   public record CreateRemisionBody(
@@ -49,6 +51,18 @@ public final class NotaryDtos {
       int sortOrder,
       /** {@code doc_type} del snapshot (p. ej. SOPORTE_INGRESOS); null sin tipo. */
       String tipoDocumento) {}
+
+  /** Envío del bufete a una notaría: sin datos de la notaría más allá de su nombre. */
+  public record EnvioBufeteDto(
+      UUID id,
+      String expedienteCodigo,
+      UUID legalCaseId,
+      String notariaNombre,
+      String estado,
+      int versionVigente,
+      Instant emitidoEn) {}
+
+  public record EnviosBufetePage(List<EnvioBufeteDto> items, int page, int size, long total) {}
 
   public record RemisionDto(
       UUID id,
