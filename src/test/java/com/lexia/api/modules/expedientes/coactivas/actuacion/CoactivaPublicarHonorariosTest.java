@@ -128,6 +128,25 @@ class CoactivaPublicarHonorariosTest {
     verify(abonos, never()).fijarAlEmitir(any(), any());
   }
 
+  @Test
+  void losDocumentosPorAbonoSalenEnCualquierEtapaConfirmada() {
+    when(expediente.getEtapaVerificada()).thenReturn("EMBARGO");
+    for (String tipo : List.of(PROVIDENCIA, INFORME)) {
+      impreso(tipo, "55.78");
+      valorDeHoy("55.78");
+      assertNotNull(service.publicar(expedienteId, tipo, null, Set.of(abonoId)));
+    }
+
+    ApiException otro =
+        assertThrows(
+            ApiException.class, () -> service.variables(expedienteId, "honorarios-providencia", Set.of()));
+    assertEquals("PLANTILLA_ETAPA", otro.getCode());
+
+    when(expediente.getEtapaVerificada()).thenReturn(null);
+    assertThrows(
+        ApiException.class, () -> service.variables(expedienteId, PROVIDENCIA, Set.of(abonoId)));
+  }
+
   private CoactivaDocumentoDraft impreso(String tipo, String honorarios) {
     CoactivaDocumentoDraft draft =
         CoactivaDocumentoDraft.crear(tenant, expedienteId, UUID.randomUUID(), tipo, null, Set.of(abonoId));

@@ -433,7 +433,9 @@ public class CoactivaGenerationService {
         plantillas
             .findByTenantIdAndCodigoAndActivoTrue(tenantId, tipo)
             .orElseThrow(() -> ApiException.notFound("Plantilla no encontrada."));
-    if (!compatible(plantilla.getEtapa(), expediente.getEtapaVerificada())) {
+    // Un deudor puede abonar en cualquier etapa: los documentos por abono no exigen la de Honorarios.
+    if (!PLANTILLAS_VARIOS_ABONOS.containsKey(tipo)
+        && !compatible(plantilla.getEtapa(), expediente.getEtapaVerificada())) {
       throw new ApiException(
           HttpStatus.CONFLICT,
           "PLANTILLA_ETAPA",
