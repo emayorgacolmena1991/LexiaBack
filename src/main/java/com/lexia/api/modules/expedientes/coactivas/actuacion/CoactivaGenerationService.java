@@ -20,6 +20,7 @@ import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStora
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStorage.StoredFile;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpediente;
 import com.lexia.api.modules.expedientes.coactivas.expediente.CoactivaExpedienteService;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbonoService;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisis;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaAnalisisRepository;
 import com.lexia.api.modules.expedientes.coactivas.ia.CoactivaDiagnosticoParser;
@@ -36,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -57,7 +59,15 @@ public class CoactivaGenerationService {
           "(?i)(numero_juicio|numero_proceso|numero_operacion|nombre_deudor|cedula_deudor|"
               + "nombre_garante|cedula_garante|numero_resolucion_delegacion)");
   private static final Set<String> OPI = Set.of("OPI_EMITIDA", "NOTIFICACION_COA");
+  private static final String PROVIDENCIA_ABONO = "honorarios-abono-providencia";
+  /** Montos que dependen de las tasas, en la providencia y el informe por abono. */
+  private static final Set<String> TAGS_HONORARIOS =
+      Set.of("monto_honorarios", "monto_honorarios_letras", "valor", "iva", "total");
   private static final String PREFIJO = "templates/coactivas/";
+  private static final Map<String, String> PLANTILLAS_VARIOS_ABONOS =
+      Map.of(
+          PROVIDENCIA_ABONO, PREFIJO + "FORMATO_PROV_COBRO_HONORARIOS_VARIOS_ABONOS_TEMPLATE.docx",
+          "honorarios-abono-informe", PREFIJO + "INFORME_HONORARIOS_VARIOS_ABONOS_VARIABLES.docx");
   private static final String MIME_DOCX =
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   private static final int MAX_VALOR = 500;
@@ -78,6 +88,7 @@ public class CoactivaGenerationService {
   private final DocxPdfConverter pdf;
   private final ObjectMapper json;
   private final ArchivoStorage archivosStorage;
+  private final CoactivaAbonoService abonos;
   private final ZoneId zona;
 
   public CoactivaGenerationService(
@@ -95,6 +106,7 @@ public class CoactivaGenerationService {
       DocxPdfConverter pdf,
       ObjectMapper json,
       ArchivoStorage archivosStorage,
+      CoactivaAbonoService abonos,
       @Value("${lexia.coactivas.plantillas.zona-horaria:America/Guayaquil}") String zonaHoraria) {
     this.authorization = authorization;
     this.expedientes = expedientes;
@@ -111,17 +123,18 @@ public class CoactivaGenerationService {
     this.pdf = pdf;
     this.json = json;
     this.archivosStorage = archivosStorage;
+    this.abonos = abonos;
     this.zona = ZoneId.of(zonaHoraria);
   }
 
   @Transactional
-  public VariablesDocumentoResponse variables(UUID expedienteId, String tipo, UUID abonoId) {
+  public VariablesDocumentoResponse variables(UUID expedienteId, String tipo, Set<UUID> abonoIds) {
     authorization.requirePermission(CoactivaPermisos.LEER);
     AuthPrincipal principal = AuthContext.require();
-    Contexto ctx = contexto(principal.tenantId(), expedienteId, tipo, abonoId);
+    Contexto ctx = contexto(principal.tenantId(), expedienteId, tipo, abonoIds);
     CoactivaDocumentoDraft draft =
         buscarBorrador(
-                principal.tenantId(), expedienteId, ctx.tipo(), abonoId)
+                principal.tenantId(), expedienteId, ctx.tipo(), abonoIds)
             .orElseGet(
                 () ->
                     drafts.save(
@@ -130,10 +143,11 @@ public class CoactivaGenerationService {
                             expedienteId,
                             ctx.plantilla().getId(),
                             ctx.tipo(),
-                            principal.userId(), abonoId)));
+                            principal.userId(), abonoIds)));
     Map<String, String> overrides = leerOverrides(draft.getOverrides());
     Resultado resuelto = resolver(ctx, overrides);
-    if (!CoactivaDocumentoDraft.LISTO.equals(draft.getStatus())) {
+    // Con .docx generado, el payload queda como se imprimió: publicar lo compara con los valores de hoy.
+    if (!CoactivaDocumentoDraft.LISTO.equals(draft.getStatus()) && draft.getStoragePath() == null) {
       draft.guardar(
           escribir(sinMarcador(resuelto.variables())),
           escribir(resuelto.datosExtraidos()),
@@ -162,13 +176,13 @@ public class CoactivaGenerationService {
   }
 
   @Transactional
-  public Preview previsualizar(UUID expedienteId, String tipo, PreviewDocumentoRequest request, UUID abonoId) {
+  public Preview previsualizar(UUID expedienteId, String tipo, PreviewDocumentoRequest request, Set<UUID> abonoIds) {
     authorization.requirePermission(CoactivaPermisos.GENERAR_DOCUMENTOS);
     AuthPrincipal principal = AuthContext.require();
     UUID tenantId = principal.tenantId();
-    Contexto ctx = contexto(tenantId, expedienteId, tipo, abonoId);
+    Contexto ctx = contexto(tenantId, expedienteId, tipo, abonoIds);
     CoactivaDocumentoDraft draft =
-        buscarBorrador(tenantId, expedienteId, ctx.tipo(), abonoId)
+        buscarBorrador(tenantId, expedienteId, ctx.tipo(), abonoIds)
             .orElseGet(
                 () ->
                     drafts.save(
@@ -177,7 +191,7 @@ public class CoactivaGenerationService {
                             expedienteId,
                             ctx.plantilla().getId(),
                             ctx.tipo(),
-                            principal.userId(), abonoId)));
+                            principal.userId(), abonoIds)));
     Map<String, String> overrides = leerOverrides(draft.getOverrides());
     aplicar(overrides, ctx.tags(), request);
     Resultado resuelto = resolver(ctx, overrides);
@@ -224,18 +238,24 @@ public class CoactivaGenerationService {
   public record Descarga(String nombre, byte[] bytes) {}
 
   @Transactional
-  public ActuacionResponse publicar(UUID expedienteId, String tipo, PublicarDocumentoRequest request, UUID abonoId) {
+  public ActuacionResponse publicar(UUID expedienteId, String tipo, PublicarDocumentoRequest request, Set<UUID> abonoIds) {
     authorization.requirePermission(CoactivaPermisos.GENERAR_DOCUMENTOS);
     AuthPrincipal principal = AuthContext.require();
     UUID tenantId = principal.tenantId();
-    Contexto ctx = contexto(tenantId, expedienteId, tipo, abonoId);
+    Contexto ctx = contexto(tenantId, expedienteId, tipo, abonoIds);
     CoactivaDocumentoDraft draft =
-        buscarBorrador(tenantId, expedienteId, ctx.tipo(), abonoId)
+        buscarBorrador(tenantId, expedienteId, ctx.tipo(), abonoIds)
             .orElseThrow(() -> ApiException.badRequest("Actualiza la previsualización antes de continuar a firma."));
     if (draft.getStoragePath() == null || draft.getStoragePath().isBlank()) {
       throw ApiException.badRequest("Actualiza la previsualización antes de continuar a firma.");
     }
     Resultado resuelto = resolver(ctx, leerOverrides(draft.getOverrides()));
+    if (!abonoIds.isEmpty() && honorariosCambiaron(leerOverrides(draft.getPayload()), resuelto.variables())) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "HONORARIOS_DESACTUALIZADOS",
+          "Los honorarios cambiaron desde la última vista previa. Revisa el documento actualizado y vuelve a continuar.");
+    }
     List<String> criticas = criticas(resuelto.pendientes());
     boolean permitir = request != null && Boolean.TRUE.equals(request.permitirIncompleto());
     if (!criticas.isEmpty() && !permitir) {
@@ -267,6 +287,9 @@ public class CoactivaGenerationService {
         actuaciones.save(
             CoactivaActuacion.crear(
                 tenantId, expedienteId, ctx.plantilla().getId(), archivoId, null, principal.userId()));
+    if (!abonoIds.isEmpty() && PROVIDENCIA_ABONO.equals(ctx.tipo())) {
+      abonos.fijarAlEmitir(ctx.expediente(), abonoIds);
+    }
     draft.marcarListo(actuacion.getId());
     drafts.save(draft);
     expedientes.registrarEvento(
@@ -285,6 +308,13 @@ public class CoactivaGenerationService {
     ctx.expediente().setFechaUltimaActuacion(LocalDate.now(zona));
     ctx.expediente().touch(principal.userId());
     return new ActuacionResponse(actuacion.getId(), archivoId, actuacion.getEstado());
+  }
+
+  /** El .docx guardado se imprimió con otros honorarios (cambió una tasa después de la vista previa). */
+  private static boolean honorariosCambiaron(Map<String, String> impresas, Map<String, String> actuales) {
+    return TAGS_HONORARIOS.stream()
+        .filter(actuales::containsKey)
+        .anyMatch(tag -> !Objects.equals(impresas.get(tag), actuales.get(tag)));
   }
 
   /** Inserta los comprobantes del abono donde la plantilla tiene el campo de anexo. */
@@ -377,15 +407,20 @@ public class CoactivaGenerationService {
     }
   }
 
-  /** Borrador general del tipo (abonoId nulo) o el de ese abono. */
+  /** Borrador general del tipo (sin abonos), el de ese abono o el de ese conjunto de abonos. */
   private Optional<CoactivaDocumentoDraft> buscarBorrador(
-      UUID tenantId, UUID expedienteId, String tipo, UUID abonoId) {
-    return abonoId == null
-        ? drafts.findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonoIdIsNull(tenantId, expedienteId, tipo)
-        : drafts.findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonoId(tenantId, expedienteId, tipo, abonoId);
+      UUID tenantId, UUID expedienteId, String tipo, Set<UUID> abonoIds) {
+    return switch (abonoIds.size()) {
+      case 0 -> drafts.findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonoIdIsNullAndAbonosClaveIsNull(
+          tenantId, expedienteId, tipo);
+      case 1 -> drafts.findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonoId(
+          tenantId, expedienteId, tipo, abonoIds.iterator().next());
+      default -> drafts.findByTenantIdAndExpedienteIdAndActuacionTipoAndAbonosClave(
+          tenantId, expedienteId, tipo, CoactivaDocumentoDraft.clave(abonoIds));
+    };
   }
 
-  private Contexto contexto(UUID tenantId, UUID expedienteId, String tipoRaw, UUID abonoId) {
+  private Contexto contexto(UUID tenantId, UUID expedienteId, String tipoRaw, Set<UUID> abonoIds) {
     String tipo = tipoRaw == null ? "" : tipoRaw.trim().toLowerCase(Locale.ROOT);
     if (!TIPO.matcher(tipo).matches()) {
       throw ApiException.badRequest("Tipo de actuación desconocido.");
@@ -404,9 +439,12 @@ public class CoactivaGenerationService {
           "PLANTILLA_ETAPA",
           "La plantilla no corresponde a la etapa verificada del expediente.");
     }
-    String ruta = ruta(plantilla);
+    if (!abonoIds.isEmpty()) {
+      abonos.validarSeleccion(expediente, abonoIds);
+    }
+    String ruta = abonoIds.size() > 1 ? rutaVariosAbonos(tipo) : ruta(plantilla);
     return new Contexto(
-        expediente, plantilla, tipo, ruta, renderer.tags(ruta), mapper.mapear(expediente, abonoId));
+        expediente, plantilla, tipo, ruta, renderer.tags(ruta), mapper.mapear(expediente, abonoIds));
   }
 
   private record Contexto(
@@ -531,6 +569,15 @@ public class CoactivaGenerationService {
   private static boolean compatible(String plantillaEtapa, String etapaVerificada) {
     return plantillaEtapa.equals(etapaVerificada)
         || (OPI.contains(plantillaEtapa) && OPI.contains(etapaVerificada));
+  }
+
+  /** Los mismos formatos por abono, con las frases del abono y del comprobante en plural. */
+  private static String rutaVariosAbonos(String tipo) {
+    String ruta = PLANTILLAS_VARIOS_ABONOS.get(tipo);
+    if (ruta == null) {
+      throw ApiException.badRequest("Este documento no admite varios abonos.");
+    }
+    return ruta;
   }
 
   private static String ruta(CoactivaPlantilla plantilla) {

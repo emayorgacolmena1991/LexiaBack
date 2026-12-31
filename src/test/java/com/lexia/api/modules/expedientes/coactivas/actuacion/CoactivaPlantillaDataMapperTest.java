@@ -629,6 +629,51 @@ class CoactivaPlantillaDataMapperTest {
     assertEquals("397.85", datos.valores().get("abono"));
   }
 
+  /** Los cuatro abonos de la tabla: sumados dan 235.47; el 15 % + IVA de 1,365.00 daría 235.46. */
+  @Test
+  void variosAbonosSumanLasFilasYEnumeranLosComprobantes() {
+    Fuentes base = fuentes(ocrCompleto());
+    var tasas =
+        new com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas(
+            new BigDecimal("15"), new BigDecimal("15"));
+    Fuentes varios =
+        new Fuentes(
+            base.expediente(), base.participantes(), base.datosExtraidos(), base.oficina(),
+            base.delegado(), base.secretarioNombre(), base.config(), base.fechaActa(), tasas,
+            List.of(
+                abono("234.00", 17, "et7", tasas),
+                abono("456.00", 18, "12345", tasas),
+                abono("345.00", 21, "12348", tasas),
+                abono("330.00", 29, "123213", tasas)),
+            List.of());
+
+    Map<String, Object> v = CoactivaPlantillaDataMapper.construir(varios, AHORA).valores();
+
+    assertEquals("1365.00", v.get("monto_abono").toString().replace(",", ""));
+    assertEquals("204.75", v.get("valor"));
+    assertEquals("30.72", v.get("iva"));
+    assertEquals("235.47", v.get("total"));
+    assertEquals("235.47", v.get("monto_honorarios"));
+    assertEquals("et7, 12345, 12348 y 123213", v.get("numero_comprobante_pago"));
+    assertEquals(
+        "17 de diciembre de 2026, 18 de diciembre de 2026, 21 de diciembre de 2026 y 29 de diciembre de 2026",
+        v.get("fecha_comprobante_pago"));
+    assertTrue(v.get("detalle_abono").toString().startsWith("abonos del 17/12/2026 por $234.00, comprobante et7; del 18"));
+    assertTrue(v.get("detalle_abono").toString().endsWith("; y del 29/12/2026 por $330.00, comprobante 123213"));
+  }
+
+  private static com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbono abono(
+      String monto,
+      int dia,
+      String comprobante,
+      com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas tasas) {
+    BigDecimal cero = BigDecimal.ZERO;
+    return com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaAbono.registrar(
+            TENANT, null, new BigDecimal(monto), LocalDate.of(2026, 12, dia), comprobante,
+            cero, cero, cero, cero, cero, null)
+        .conTasas(tasas);
+  }
+
   @Test
   void sinAbonoRegistradoUsaElOcrComoRespaldo() {
     Map<String, Object> ocr = ocrCompleto();
@@ -678,7 +723,7 @@ class CoactivaPlantillaDataMapperTest {
             base.delegado(), base.secretarioNombre(), base.config(), base.fechaActa(),
             new com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas(
                 new BigDecimal("15"), new BigDecimal("15")),
-            abono398(base), List.of(img));
+            List.of(abono398(base)), List.of(img));
 
     PlantillaDatos datos = CoactivaPlantillaDataMapper.construir(conAnexo, AHORA);
 

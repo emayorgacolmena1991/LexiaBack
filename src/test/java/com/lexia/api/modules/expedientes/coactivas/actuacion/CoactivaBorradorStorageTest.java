@@ -30,7 +30,7 @@ class CoactivaBorradorStorageTest {
     service =
         new CoactivaGenerationService(
             null, null, null, null, null, null, null, null, null, null, null, null, null,
-            new ArchivoStorageLocal(raiz, heredada),
+            new ArchivoStorageLocal(raiz, heredada), null,
             "America/Guayaquil");
   }
 

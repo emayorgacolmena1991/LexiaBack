@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -98,6 +99,7 @@ public class CoactivaPlantillaDataMapper {
   private final CoactivaHonorariosService honorarios;
   private final CoactivaAbonoRepository abonos;
   private final CoactivaAbonoAnexoRepository anexos;
+  private final CoactivaDocumentoDraftRepository borradores;
   private final CoactivaArchivoRepository archivos;
   private final Config config;
   private final ZoneId zona;
@@ -114,6 +116,7 @@ public class CoactivaPlantillaDataMapper {
       CoactivaHonorariosService honorarios,
       CoactivaAbonoRepository abonos,
       CoactivaAbonoAnexoRepository anexos,
+      CoactivaDocumentoDraftRepository borradores,
       CoactivaArchivoRepository archivos,
       @Value("${lexia.coactivas.plantillas.gerente-general:}") String gerenteGeneral,
       @Value("${lexia.coactivas.plantillas.correo-institucional:}") String correoInstitucional,
@@ -131,6 +134,7 @@ public class CoactivaPlantillaDataMapper {
     this.honorarios = honorarios;
     this.abonos = abonos;
     this.anexos = anexos;
+    this.borradores = borradores;
     this.archivos = archivos;
     this.config =
         new Config(gerenteGeneral, correoInstitucional, correoEstudioJuridico, parsearZonales(zonales));
@@ -138,11 +142,11 @@ public class CoactivaPlantillaDataMapper {
   }
 
   public PlantillaDatos mapear(CoactivaExpediente expediente) {
-    return mapear(expediente, null);
+    return mapear(expediente, Set.of());
   }
 
-  /** Datos para la plantilla. Con {@code abonoId} usa ese abono; sin él, el más reciente. */
-  public PlantillaDatos mapear(CoactivaExpediente expediente, UUID abonoId) {
+  /** Datos para la plantilla con la suma de esos abonos; sin ninguno, usa el más reciente. */
+  public PlantillaDatos mapear(CoactivaExpediente expediente, Set<UUID> abonoIds) {
     UUID tenantId = expediente.getTenantId();
     UUID expedienteId = expediente.getId();
     Optional<CoactivaDiagnostico> diagnostico =
@@ -172,15 +176,13 @@ public class CoactivaPlantillaDataMapper {
         expediente.getSaeUserId() == null
             ? null
             : usuarios.findById(expediente.getSaeUserId()).map(AppUser::getDisplayName).orElse(null);
-    CoactivaAbono abono =
-        abonoId == null
-            ? abonos
-                .findFirstByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaDescCreadoAtDesc(
-                    tenantId, expedienteId)
-                .orElse(null)
-            : abonos
-                .findByIdAndTenantIdAndExpedienteIdAndDeletedAtIsNull(abonoId, tenantId, expedienteId)
-                .orElseThrow(() -> ApiException.notFound("El abono no existe en este expediente."));
+    Tasas tasas = honorarios.tasasDelegadoHoy(tenantId, delegadoExpediente);
+    // Sin providencia emitida, los honorarios siguen las tasas de hoy.
+    Set<UUID> emitidos = borradores.abonosEmitidos(tenantId, expedienteId).keySet();
+    List<CoactivaAbono> delDocumento =
+        abonosDelDocumento(tenantId, expedienteId, abonoIds).stream()
+            .map(a -> emitidos.contains(a.getId()) ? a : a.conTasas(tasas))
+            .toList();
     Fuentes fuentes =
         new Fuentes(
             expediente,
@@ -191,9 +193,9 @@ public class CoactivaPlantillaDataMapper {
             secretario,
             config,
             fechaActa(tenantId, expediente.getActaEntregaId()),
-            honorarios.tasasDelegado(tenantId, delegadoExpediente, LocalDate.now(zona)),
-            abono,
-            anexosDelAbono(tenantId, abono));
+            tasas,
+            delDocumento,
+            anexosDe(tenantId, delDocumento));
     PlantillaDatos datos = construir(fuentes, ZonedDateTime.now(zona));
     if (!datos.discrepancias().isEmpty()) {
       LOG.warn(
@@ -204,12 +206,34 @@ public class CoactivaPlantillaDataMapper {
     return datos;
   }
 
-  /** Comprobantes del abono en el orden en que se adjuntaron; los archivos borrados no entran. */
-  private List<CoactivaArchivo> anexosDelAbono(UUID tenantId, CoactivaAbono abono) {
-    if (abono == null) {
-      return List.of();
+  /** Abonos elegidos por fecha; sin elección, el más reciente. */
+  private List<CoactivaAbono> abonosDelDocumento(UUID tenantId, UUID expedienteId, Set<UUID> abonoIds) {
+    if (abonoIds.isEmpty()) {
+      return abonos
+          .findFirstByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaDescCreadoAtDesc(tenantId, expedienteId)
+          .stream()
+          .toList();
     }
-    return anexos.findByTenantIdAndAbonoIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, abono.getId()).stream()
+    List<CoactivaAbono> elegidos =
+        abonos
+            .findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaAscCreadoAtAsc(tenantId, expedienteId)
+            .stream()
+            .filter(a -> abonoIds.contains(a.getId()))
+            .toList();
+    if (elegidos.size() != abonoIds.size()) {
+      throw ApiException.notFound("El abono no existe en este expediente.");
+    }
+    return elegidos;
+  }
+
+  /** Comprobantes de los abonos en el orden en que se adjuntaron; los archivos borrados no entran. */
+  private List<CoactivaArchivo> anexosDe(UUID tenantId, List<CoactivaAbono> delDocumento) {
+    return delDocumento.stream()
+        .flatMap(
+            abono ->
+                anexos
+                    .findByTenantIdAndAbonoIdAndDeletedAtIsNullOrderByOrdenAsc(tenantId, abono.getId())
+                    .stream())
         .map(a -> archivos.findByIdAndTenantIdAndDeletedAtIsNull(a.getArchivoId(), tenantId))
         .flatMap(java.util.Optional::stream)
         .toList();
@@ -345,8 +369,8 @@ public class CoactivaPlantillaDataMapper {
     r.sinComparar("banco_embargado", null, banco);
 
     completar(r, f, ocr, ahora);
-    if (f.abono() != null) {
-      aplicarAbono(r, f.abono());
+    if (!f.abonos().isEmpty()) {
+      aplicarAbonos(r, f.abonos());
     }
     aplicarComplementos(r, f);
     return new PlantillaDatos(
@@ -1346,7 +1370,7 @@ public class CoactivaPlantillaDataMapper {
       Config config,
       LocalDate fechaActa,
       Tasas tasasHonorarios,
-      CoactivaAbono abono,
+      List<CoactivaAbono> abonos,
       List<CoactivaArchivo> anexos) {
 
     /** Con abono registrado y sin comprobantes adjuntos. */
@@ -1371,7 +1395,7 @@ public class CoactivaPlantillaDataMapper {
           config,
           fechaActa,
           tasasHonorarios,
-          abono,
+          abono == null ? List.of() : List.of(abono),
           List.of());
     }
 
@@ -1396,7 +1420,7 @@ public class CoactivaPlantillaDataMapper {
           config,
           fechaActa,
           tasasHonorarios,
-          null,
+          List.of(),
           List.of());
     }
 
@@ -1420,7 +1444,7 @@ public class CoactivaPlantillaDataMapper {
           config,
           fechaActa,
           null,
-          null,
+          List.of(),
           List.of());
     }
   }
@@ -1492,30 +1516,53 @@ public class CoactivaPlantillaDataMapper {
   }
 
   /**
-   * Abono registrado en la tabla: pisa el monto, la fecha, el comprobante y el desglose de
-   * honorarios que hubiera traído el OCR. Las tasas ya van guardadas en el abono.
+   * Abonos registrados en la tabla: pisan el monto, la fecha, el comprobante y el desglose de
+   * honorarios que hubiera traído el OCR. Las tasas ya vienen aplicadas. Con varios se suman las
+   * filas (no se recalcula sobre el total) para que coincida al centavo con la tabla.
    */
-  private static void aplicarAbono(Resolver r, CoactivaAbono abono) {
-    BigDecimal monto = abono.getMonto();
+  private static void aplicarAbonos(Resolver r, List<CoactivaAbono> abonos) {
+    BigDecimal monto = sumar(abonos, CoactivaAbono::getMonto);
     String montoTexto = formatoMonto(monto);
     r.forzar("monto_abono", montoTexto);
     r.forzar("monto_abono_letras", letras(monto));
     r.forzar("abono", montoTexto);
-    r.forzar("numero_comprobante_pago", abono.getComprobante());
-    r.forzar("fecha_comprobante_pago", fechaLarga(abono.getFecha()));
+    r.forzar("numero_comprobante_pago", enumerar(abonos, CoactivaAbono::getComprobante, ", ", " y "));
+    r.forzar("fecha_comprobante_pago", enumerar(abonos, a -> fechaLarga(a.getFecha()), ", ", " y "));
     String detalle =
-        "Abono del " + abono.getFecha().format(DDMMAAAA) + " por $" + montoTexto + ", comprobante "
-            + abono.getComprobante();
+        abonos.size() == 1
+            ? "Abono " + detalle(abonos.get(0))
+            : "abonos " + enumerar(abonos, CoactivaPlantillaDataMapper::detalle, "; ", "; y ");
     r.forzar("detalle_abono", detalle);
     r.forzar("detalle_abono_texto", detalle);
-    BigDecimal total = abono.getHonorariosTotal();
+    BigDecimal total = sumar(abonos, CoactivaAbono::getHonorariosTotal);
+    String base = formatoMonto(sumar(abonos, CoactivaAbono::getHonorariosBase));
+    String iva = formatoMonto(sumar(abonos, CoactivaAbono::getHonorariosIva));
     r.forzar("monto_honorarios", formatoMonto(total));
     r.forzar("monto_honorarios_letras", letras(total));
-    r.forzar("valor_honorarios_subtotal", formatoMonto(abono.getHonorariosBase()));
-    r.forzar("valor_iva_honorarios", formatoMonto(abono.getHonorariosIva()));
-    r.forzar("valor", formatoMonto(abono.getHonorariosBase()));
-    r.forzar("iva", formatoMonto(abono.getHonorariosIva()));
+    r.forzar("valor_honorarios_subtotal", base);
+    r.forzar("valor_iva_honorarios", iva);
+    r.forzar("valor", base);
+    r.forzar("iva", iva);
     r.forzar("total", formatoMonto(total));
+  }
+
+  private static String detalle(CoactivaAbono abono) {
+    return "del " + abono.getFecha().format(DDMMAAAA) + " por $" + formatoMonto(abono.getMonto())
+        + ", comprobante " + abono.getComprobante();
+  }
+
+  private static BigDecimal sumar(List<CoactivaAbono> abonos, Function<CoactivaAbono, BigDecimal> campo) {
+    return abonos.stream().map(campo).reduce(BigDecimal.ZERO, BigDecimal::add);
+  }
+
+  /** «a», «a y b», «a, b y c». */
+  private static String enumerar(
+      List<CoactivaAbono> abonos, Function<CoactivaAbono, String> campo, String coma, String fin) {
+    List<String> partes = abonos.stream().map(campo).toList();
+    int ultimo = partes.size() - 1;
+    return ultimo == 0
+        ? partes.get(0)
+        : String.join(coma, partes.subList(0, ultimo)) + fin + partes.get(ultimo);
   }
 
   /** Ciudad de la zonal desde la oficina; anexo del comprobante sin archivo vinculado. */

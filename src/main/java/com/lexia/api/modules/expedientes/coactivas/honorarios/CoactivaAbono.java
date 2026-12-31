@@ -1,5 +1,7 @@
 package com.lexia.api.modules.expedientes.coactivas.honorarios;
 
+import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaHonorarios;
+import com.lexia.api.modules.expedientes.coactivas.honorarios.CoactivaHonorariosService.Tasas;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -13,7 +15,10 @@ import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.data.domain.Persistable;
 
-/** Abono cobrado en un expediente, con los honorarios calculados al registrarlo. */
+/**
+ * Abono cobrado en un expediente. Los honorarios guardados son definitivos solo cuando se emite su
+ * providencia; antes se leen con las tasas de hoy ({@link #conTasas}).
+ */
 @Entity
 @Table(schema = "app", name = "coactiva_abono")
 public class CoactivaAbono implements Persistable<UUID> {
@@ -88,6 +93,33 @@ public class CoactivaAbono implements Persistable<UUID> {
     a.creadoPor = userId;
     a.creadoAt = Instant.now();
     return a;
+  }
+
+  /** Fija las tasas y el desglose de honorarios; el abono en sí no cambia. */
+  void fijarTasas(Tasas tasas) {
+    CoactivaHonorarios calculo =
+        CoactivaHonorarios.desdeAbono(monto, tasas.tasaHonorarios(), tasas.tasaIva());
+    this.tasaHonorarios = tasas.tasaHonorarios();
+    this.tasaIva = tasas.tasaIva();
+    this.honorariosBase = calculo.subtotal();
+    this.honorariosIva = calculo.iva();
+    this.honorariosTotal = calculo.total();
+  }
+
+  /** Copia para leer con otras tasas. No está en la sesión de JPA: nunca se guarda. */
+  public CoactivaAbono conTasas(Tasas tasas) {
+    CoactivaAbono copia = new CoactivaAbono();
+    copia.id = id;
+    copia.tenantId = tenantId;
+    copia.expedienteId = expedienteId;
+    copia.monto = monto;
+    copia.fecha = fecha;
+    copia.comprobante = comprobante;
+    copia.creadoPor = creadoPor;
+    copia.creadoAt = creadoAt;
+    copia.isNew = false;
+    copia.fijarTasas(tasas);
+    return copia;
   }
 
   public UUID getId() {

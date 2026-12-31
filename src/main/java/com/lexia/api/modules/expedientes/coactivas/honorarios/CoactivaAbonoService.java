@@ -6,6 +6,7 @@ import com.lexia.api.modules.auth.AuthPrincipal;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaPermisos;
 import com.lexia.api.modules.expedientes.coactivas.CoactivaTexto;
 import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaAnexosImagen;
+import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaDocumentoDraftRepository;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivo;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoRepository;
 import com.lexia.api.modules.expedientes.coactivas.archivos.CoactivaArchivoStorage;
@@ -27,16 +28,19 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * Registra abonos por expediente. Al registrar, calcula los honorarios con las tasas vigentes a la
- * fecha del abono y los guarda, para que los documentos no cambien si luego cambia la tasa.
+ * Registra abonos por expediente. Mientras no se emite la providencia de un abono, sus honorarios
+ * siguen las tasas de hoy; al emitirla quedan fijos ({@link #fijarAlEmitir}).
  */
 @Service
 @ConditionalOnProperty(name = "lexia.auth.enabled", havingValue = "true")
@@ -50,6 +54,7 @@ public class CoactivaAbonoService {
   private final CoactivaArchivoRepository archivos;
   private final CoactivaArchivoStorage storage;
   private final CoactivaDelegadoRepository delegados;
+  private final CoactivaDocumentoDraftRepository borradores;
 
   /** Máximo de comprobantes por abono y tamaño máximo de cada imagen. */
   static final int MAX_ANEXOS_POR_ABONO = 10;
@@ -63,7 +68,8 @@ public class CoactivaAbonoService {
       CoactivaAbonoAnexoRepository anexos,
       CoactivaArchivoRepository archivos,
       CoactivaArchivoStorage storage,
-      CoactivaDelegadoRepository delegados) {
+      CoactivaDelegadoRepository delegados,
+      CoactivaDocumentoDraftRepository borradores) {
     this.abonos = abonos;
     this.honorarios = honorarios;
     this.expedientes = expedientes;
@@ -72,6 +78,7 @@ public class CoactivaAbonoService {
     this.archivos = archivos;
     this.storage = storage;
     this.delegados = delegados;
+    this.borradores = borradores;
   }
 
   /** Delegado (abogado) responsable del expediente; null si no tiene. */
@@ -183,15 +190,20 @@ public class CoactivaAbonoService {
   public AbonosResponse listar(UUID expedienteId) {
     authorization.requirePermission(CoactivaPermisos.LEER);
     AuthPrincipal principal = AuthContext.require();
-    expedientes.require(principal.tenantId(), expedienteId);
+    UUID tenantId = principal.tenantId();
+    CoactivaExpediente expediente = expedientes.require(tenantId, expedienteId);
+    Map<UUID, Set<UUID>> emitidos = borradores.abonosEmitidos(tenantId, expedienteId);
     List<CoactivaAbono> lista =
-        abonos.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaAscCreadoAtAsc(
-            principal.tenantId(), expedienteId);
+        vigentes(
+            abonos.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaAscCreadoAtAsc(
+                tenantId, expedienteId),
+            emitidos,
+            honorarios.tasasDelegadoHoy(tenantId, delegadoDe(tenantId, expediente)));
     BigDecimal retenido =
         lista.stream().map(CoactivaAbono::getMonto).reduce(BigDecimal.ZERO, BigDecimal::add);
     return new AbonosResponse(
         retenido.setScale(2, RoundingMode.HALF_UP),
-        lista.stream().map(CoactivaAbonoService::toItem).toList());
+        lista.stream().map(a -> toItem(a, emitidos.getOrDefault(a.getId(), Set.of()))).toList());
   }
 
   /** Resumen de honorarios del expediente para la pestaña Honorarios. */
@@ -201,13 +213,17 @@ public class CoactivaAbonoService {
     AuthPrincipal principal = AuthContext.require();
     UUID tenantId = principal.tenantId();
     CoactivaExpediente expediente = expedientes.require(tenantId, expedienteId);
+    Tasas tasas = honorarios.tasasDelegadoHoy(tenantId, delegadoDe(tenantId, expediente));
     List<CoactivaAbono> lista =
-        abonos.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaAscCreadoAtAsc(tenantId, expedienteId);
+        vigentes(
+            abonos.findByTenantIdAndExpedienteIdAndDeletedAtIsNullOrderByFechaAscCreadoAtAsc(
+                tenantId, expedienteId),
+            borradores.abonosEmitidos(tenantId, expedienteId),
+            tasas);
     BigDecimal retenido =
         lista.stream().map(CoactivaAbono::getMonto).reduce(BigDecimal.ZERO, BigDecimal::add);
     BigDecimal hon =
         lista.stream().map(CoactivaAbono::getHonorariosTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
-    Tasas tasas = honorarios.tasasDelegadoHoy(tenantId, delegadoDe(tenantId, expediente));
     return new HonorariosResponse(
         true,
         lista.isEmpty() ? "Sin abonos registrados." : null,
@@ -231,8 +247,7 @@ public class CoactivaAbonoService {
     }
 
     BigDecimal monto = request.monto().setScale(2, RoundingMode.HALF_UP);
-    Tasas tasas =
-        honorarios.tasasDelegado(tenantId, delegadoDe(tenantId, expediente), request.fecha());
+    Tasas tasas = honorarios.tasasDelegadoHoy(tenantId, delegadoDe(tenantId, expediente));
     CoactivaHonorarios calculo =
         CoactivaHonorarios.desdeAbono(monto, tasas.tasaHonorarios(), tasas.tasaIva());
 
@@ -250,7 +265,44 @@ public class CoactivaAbonoService {
                 calculo.iva(),
                 calculo.total(),
                 principal.userId()));
-    return toItem(abono);
+    return toItem(abono, Set.of());
+  }
+
+  /**
+   * Al emitir la providencia deja guardados los honorarios con las tasas de hoy. Si ya estaba
+   * emitida no cambia nada. Se llama dentro de la transacción que emite.
+   */
+  public void fijarAlEmitir(CoactivaExpediente expediente, Set<UUID> abonoIds) {
+    UUID tenantId = expediente.getTenantId();
+    Set<UUID> emitidos = borradores.abonosEmitidos(tenantId, expediente.getId()).keySet();
+    Tasas tasas = honorarios.tasasDelegadoHoy(tenantId, delegadoDe(tenantId, expediente));
+    for (UUID abonoId : abonoIds) {
+      if (!emitidos.contains(abonoId)) {
+        CoactivaAbono abono = requireAbono(tenantId, expediente.getId(), abonoId);
+        abono.fijarTasas(tasas);
+        abonos.save(abono);
+      }
+    }
+  }
+
+  /** Un abono emitido solo admite documentos con los mismos abonos de su providencia: no se cobra dos veces. */
+  public void validarSeleccion(CoactivaExpediente expediente, Set<UUID> abonoIds) {
+    Map<UUID, Set<UUID>> emitidos =
+        borradores.abonosEmitidos(expediente.getTenantId(), expediente.getId());
+    for (UUID abonoId : abonoIds) {
+      if (!emitidos.getOrDefault(abonoId, abonoIds).equals(abonoIds)) {
+        throw new ApiException(
+            HttpStatus.CONFLICT,
+            "ABONO_YA_EMITIDO",
+            "Uno de los abonos ya se emitió en otra providencia. Vuelve a Honorarios y elige los abonos otra vez.");
+      }
+    }
+  }
+
+  /** Abonos con sus honorarios vigentes: los emitidos como se guardaron, el resto con las tasas de hoy. */
+  private static List<CoactivaAbono> vigentes(
+      List<CoactivaAbono> lista, Map<UUID, Set<UUID>> emitidos, Tasas tasas) {
+    return lista.stream().map(a -> emitidos.containsKey(a.getId()) ? a : a.conTasas(tasas)).toList();
   }
 
   private static AnexoItem toItem(CoactivaAbonoAnexo a, CoactivaArchivo f) {
@@ -258,7 +310,7 @@ public class CoactivaAbonoService {
         a.getId(), a.getArchivoId(), f.getNombreOriginal(), f.getTamanoBytes(), a.getOrden(), a.getCreadoAt());
   }
 
-  private static AbonoItem toItem(CoactivaAbono a) {
+  private static AbonoItem toItem(CoactivaAbono a, Set<UUID> emitidoCon) {
     return new AbonoItem(
         a.getId(),
         a.getMonto(),
@@ -268,6 +320,8 @@ public class CoactivaAbonoService {
         a.getTasaIva(),
         a.getHonorariosBase(),
         a.getHonorariosIva(),
-        a.getHonorariosTotal());
+        a.getHonorariosTotal(),
+        !emitidoCon.isEmpty(),
+        emitidoCon.stream().sorted().toList());
   }
 }

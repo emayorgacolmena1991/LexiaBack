@@ -22,6 +22,7 @@ import com.lexia.api.modules.expedientes.coactivas.actuacion.CoactivaGenerationS
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
@@ -75,8 +76,8 @@ public class CoactivaActuacionController {
   public VariablesDocumentoResponse variables(
       @PathVariable UUID id,
       @PathVariable String tipo,
-      @RequestParam(name = "abono", required = false) UUID abono) {
-    return generacion.variables(id, tipo, abono);
+      @RequestParam(name = "abono", defaultValue = "") Set<UUID> abonos) {
+    return generacion.variables(id, tipo, abonos);
   }
 
   @PostMapping(
@@ -85,9 +86,9 @@ public class CoactivaActuacionController {
   public ResponseEntity<byte[]> preview(
       @PathVariable UUID id,
       @PathVariable String tipo,
-      @RequestParam(name = "abono", required = false) UUID abono,
+      @RequestParam(name = "abono", defaultValue = "") Set<UUID> abonos,
       @RequestBody(required = false) PreviewDocumentoRequest request) {
-    Preview preview = generacion.previsualizar(id, tipo, request, abono);
+    Preview preview = generacion.previsualizar(id, tipo, request, abonos);
     return ResponseEntity.ok()
         .header("X-Draft-Id", preview.draftId().toString())
         .header(
@@ -103,9 +104,9 @@ public class CoactivaActuacionController {
   public ActuacionResponse publicar(
       @PathVariable UUID id,
       @PathVariable String tipo,
-      @RequestParam(name = "abono", required = false) UUID abono,
+      @RequestParam(name = "abono", defaultValue = "") Set<UUID> abonos,
       @RequestBody(required = false) PublicarDocumentoRequest request) {
-    return generacion.publicar(id, tipo, request, abono);
+    return generacion.publicar(id, tipo, request, abonos);
   }
 
   @GetMapping("/actuaciones/{draftId}/download")

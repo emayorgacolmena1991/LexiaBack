@@ -1,11 +1,23 @@
 package com.lexia.api.modules.expedientes.coactivas.actuacion;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -30,6 +42,22 @@ public class CoactivaDocumentoDraft {
   /** Abono al que corresponde el documento (providencia o informe de honorarios); null si no aplica. */
   @Column(name = "abono_id")
   private UUID abonoId;
+
+  /** Identifica el conjunto de abonos cuando el documento cubre varios; null con uno o ninguno. */
+  @Column(name = "abonos_clave", length = 64)
+  private String abonosClave;
+
+  @ElementCollection
+  @CollectionTable(
+      schema = "app",
+      name = "coactiva_documento_draft_abono",
+      joinColumns = @JoinColumn(name = "draft_id"))
+  private Set<AbonoIncluido> abonosIncluidos = new HashSet<>();
+
+  @Embeddable
+  public record AbonoIncluido(
+      @Column(name = "tenant_id", nullable = false) UUID tenantId,
+      @Column(name = "abono_id", nullable = false) UUID abonoId) {}
 
   @Column(name = "actuacion_tipo", nullable = false, length = 64)
   private String actuacionTipo;
@@ -69,7 +97,7 @@ public class CoactivaDocumentoDraft {
 
   public static CoactivaDocumentoDraft crear(
       UUID tenantId, UUID expedienteId, UUID plantillaId, String actuacionTipo, UUID createdBy) {
-    return crear(tenantId, expedienteId, plantillaId, actuacionTipo, createdBy, null);
+    return crear(tenantId, expedienteId, plantillaId, actuacionTipo, createdBy, Set.of());
   }
 
   public static CoactivaDocumentoDraft crear(
@@ -78,9 +106,14 @@ public class CoactivaDocumentoDraft {
       UUID plantillaId,
       String actuacionTipo,
       UUID createdBy,
-      UUID abonoId) {
+      Set<UUID> abonoIds) {
     CoactivaDocumentoDraft draft = new CoactivaDocumentoDraft();
-    draft.abonoId = abonoId;
+    if (abonoIds.size() == 1) {
+      draft.abonoId = abonoIds.iterator().next();
+    } else if (!abonoIds.isEmpty()) {
+      draft.abonosClave = clave(abonoIds);
+      abonoIds.forEach(id -> draft.abonosIncluidos.add(new AbonoIncluido(tenantId, id)));
+    }
     draft.id = UUID.randomUUID();
     draft.tenantId = tenantId;
     draft.expedienteId = expedienteId;
@@ -92,6 +125,24 @@ public class CoactivaDocumentoDraft {
     draft.createdAt = now;
     draft.updatedAt = now;
     return draft;
+  }
+
+  /** Clave del conjunto de abonos: no depende del orden en que se eligieron. */
+  public static String clave(Collection<UUID> abonoIds) {
+    String ids = abonoIds.stream().map(UUID::toString).sorted().collect(Collectors.joining(","));
+    try {
+      byte[] hash = MessageDigest.getInstance("SHA-256").digest(ids.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(hash);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Abonos que cubre el documento: uno, varios o ninguno. */
+  public Set<UUID> getAbonoIds() {
+    return abonoId != null
+        ? Set.of(abonoId)
+        : abonosIncluidos.stream().map(AbonoIncluido::abonoId).collect(Collectors.toUnmodifiableSet());
   }
 
   public UUID getAbonoId() {

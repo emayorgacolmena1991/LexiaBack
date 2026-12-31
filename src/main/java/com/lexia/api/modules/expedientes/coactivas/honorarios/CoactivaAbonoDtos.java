@@ -19,6 +19,10 @@ public final class CoactivaAbonoDtos {
       @NotNull LocalDate fecha,
       @NotBlank @Size(max = 80) String comprobante) {}
 
+  /**
+   * {@code emitido}: su providencia ya se emitió y los honorarios quedaron fijos. {@code emitidoCon}
+   * son los abonos de esa providencia, incluido este; vacío si está pendiente.
+   */
   public record AbonoItem(
       UUID id,
       BigDecimal monto,
@@ -28,7 +32,9 @@ public final class CoactivaAbonoDtos {
       BigDecimal tasaIva,
       BigDecimal honorariosBase,
       BigDecimal honorariosIva,
-      BigDecimal honorariosTotal) {}
+      BigDecimal honorariosTotal,
+      boolean emitido,
+      List<UUID> emitidoCon) {}
 
   /** Comprobante adjunto a un abono. */
   public record AnexoItem(
